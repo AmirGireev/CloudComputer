@@ -1,0 +1,89 @@
+# Turns one virtual screen into a video stream and its sound into an audio stream.
+import gi
+
+gi.require_version("Gst", "1.0")
+gi.require_version("GstVideo", "1.0")
+from gi.repository import Gst, GstVideo
+
+import wire
+
+Gst.init(None)
+FPS = 30
+ENCODERS = {
+    "h264": (
+        "videoconvert n-threads=2 ! video/x-raw,format=I420,colorimetry=bt709"
+        " ! x264enc tune=zerolatency speed-preset=superfast pass=qual quantizer=21 bitrate={bitrate}"
+        " vbv-buf-capacity=500 key-int-max=3600 bframes=0 threads=3"
+        " ! video/x-h264,profile=constrained-baseline,stream-format=byte-stream,alignment=au"
+    ),
+    "jpeg": "videorate drop-only=true ! video/x-raw,framerate=15/1 ! videoconvert ! video/x-raw,format=I420,colorimetry=1:4:0:0 ! jpegenc quality=72",
+}
+
+
+class Pipeline:
+    def __init__(self, description, on_packet):
+        self.on_packet = on_packet
+        self.pipeline = Gst.parse_launch(description)
+        self.gate = self.pipeline.get_by_name("gate")
+        self.gate.get_static_pad("src").add_probe(Gst.PadProbeType.BUFFER, self._probe)
+        self.out = self.pipeline.get_by_name("out")
+        self.out.connect("new-sample", self._sample)
+
+    def start(self):
+        self.pipeline.set_state(Gst.State.PLAYING)
+
+    def stop(self):
+        self.pipeline.set_state(Gst.State.NULL)
+
+    def _probe(self, _pad, info):
+        buffer = info.get_buffer()
+        return Gst.PadProbeReturn.OK if self.wanted(buffer.extract_dup(0, buffer.get_size())) else Gst.PadProbeReturn.DROP
+
+    def _sample(self, sink):
+        buffer = sink.emit("pull-sample").get_buffer()
+        key = not buffer.has_flags(Gst.BufferFlags.DELTA_UNIT)
+        self.on_packet(buffer.extract_dup(0, buffer.get_size()), key)
+        return Gst.FlowReturn.OK
+
+
+class VideoStream(Pipeline):
+    def __init__(self, display, codec, on_packet, bitrate=8000):
+        self.last, self.repeat = None, 3
+        super().__init__(
+            f"ximagesrc display-name={display} use-damage=false show-pointer=false ! video/x-raw,framerate={FPS}/1"
+            f" ! identity name=gate ! queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream"
+            f" ! {ENCODERS[codec].format(bitrate=bitrate)} ! appsink name=out sync=false emit-signals=true max-buffers=8",
+            on_packet,
+        )
+
+    def wanted(self, frame):
+        if frame != self.last:
+            self.last, self.repeat = frame, 3
+        elif self.repeat <= 0:
+            return False
+        else:
+            self.repeat -= 1
+        return True
+
+    def keyframe(self):
+        self.repeat = 3
+        event = GstVideo.video_event_new_upstream_force_key_unit(Gst.CLOCK_TIME_NONE, True, 0)
+        self.out.get_static_pad("sink").push_event(event)
+
+
+class AudioStream(Pipeline):
+    def __init__(self, server, device, on_packet):
+        self.quiet = 0
+        super().__init__(
+            f"pulsesrc server={server} device={device} buffer-time=60000 latency-time=20000"
+            " ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! identity name=gate ! queue leaky=downstream"
+            " ! opusenc bitrate=96000 frame-size=20 audio-type=restricted-lowdelay ! appsink name=out sync=false emit-signals=true max-buffers=16",
+            on_packet,
+        )
+
+    def wanted(self, sound):
+        self.quiet = 0 if sound.count(0) != len(sound) else self.quiet + 1
+        return self.quiet < 25
+
+
+KINDS = {"h264": wire.H264, "jpeg": wire.JPEG}

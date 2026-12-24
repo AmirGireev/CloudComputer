@@ -1,0 +1,156 @@
+# Listens for the host and runs the screens, files and programs of this shared PC.
+import asyncio
+import os
+import shutil
+import signal
+import sys
+
+import files
+import wire
+from screen import HOME, RUN, UID, Screen
+
+TOKEN = os.environ["CLOUDPC_TOKEN"]
+NAME = os.environ["CLOUDPC_ID"]
+MAX_SCREENS = 8
+
+
+class Agent:
+    def __init__(self):
+        self.screens, self.writer, self.lock = {}, None, asyncio.Lock()
+
+    def emit(self, data):
+        if self.writer and not self.writer.is_closing():
+            self.writer.write(data)
+
+    async def connected(self, reader, writer):
+        try:
+            _, _, hello = await asyncio.wait_for(wire.read(reader), 5)
+            if hello.get("token") != TOKEN:
+                return
+            if self.writer:
+                self.writer.close()
+            self.writer = writer
+            self.emit(wire.pack_json({"op": "ready", "screens": [s.describe() for s in self.screens.values()]}))
+            while True:
+                _, _, message = await wire.read(reader)
+                screen = self.screens.get(message.get("screen"))
+                if message["op"] in ("pointer", "key", "leave", "resize"):
+                    if screen:
+                        screen.push(message)
+                else:
+                    asyncio.create_task(self.answer(message, screen))
+        except (asyncio.IncompleteReadError, asyncio.TimeoutError, ConnectionError, ValueError, KeyError):
+            pass
+        finally:
+            if self.writer is writer:
+                self.writer = None
+                for screen in self.screens.values():
+                    screen.stream([])
+            writer.close()
+
+    async def answer(self, message, screen):
+        try:
+            reply = {"result": await self.handle(message, screen)}
+        except Exception as problem:
+            reply = {"error": str(problem) or type(problem).__name__}
+        if "id" in message:
+            self.emit(wire.pack_json({"op": "reply", "id": message["id"], **reply}))
+
+    async def handle(self, m, screen):
+        op, work = m["op"], asyncio.to_thread
+        if op == "screen":
+            return await self.open_screen(m)
+        if op == "screens":
+            return [s.describe() for s in self.screens.values()]
+        if op == "list":
+            return await work(files.listing, m["path"])
+        if op == "install":
+            return await work(files.install, m["packages"], m.get("folder"))
+        if op == "installed":
+            return sorted(await work(files.installed))
+        if op == "changed":
+            return await work(files.changed_files, m["paths"])
+        if op == "newPackages":
+            return await work(files.new_packages, m["name"])
+        if op == "plan":
+            return await work(files.merge_plan, m["folder"], m["branch"], m["paths"])
+        if op == "merge":
+            return await work(files.merge_apply, m["folder"], m["branch"], m["paths"], m["choices"], m["label"])
+        if op == "mergedBefore":
+            return await work(files.merged_before, m["branch"])
+        if op == "forget":
+            return await work(files.forget, m["branch"])
+        if op == "clean":
+            return await work(files.clean, m["folder"])
+        if not screen:
+            raise ValueError("this screen is not open")
+        if op == "stream":
+            return screen.stream(m["codecs"], m.get("sound", False))
+        if op == "keyframe":
+            return screen.keyframe()
+        if op == "shape":
+            return screen.shape and screen.emit(wire.pack_json(screen.shape))
+        if op == "paste":
+            return await screen.paste(m["text"])
+        if op == "thumb":
+            return await work(screen.thumbnail)
+        if op == "close":
+            del self.screens[screen.number]
+            return await screen.stop()
+        raise ValueError(f"unknown request {op}")
+
+    async def open_screen(self, m):
+        async with self.lock:
+            for screen in self.screens.values():
+                if screen.person == m["person"]:
+                    screen.use_phone(m.get("phone", False))
+                    return screen.describe()
+            if len(self.screens) >= MAX_SCREENS:
+                raise ValueError(f"this PC already has {MAX_SCREENS} screens open")
+            number = next(n for n in range(1, MAX_SCREENS + 1) if n not in self.screens)
+            screen = Screen(number, m["person"], m["name"], m["width"], m["height"], m.get("phone", False), self.emit)
+            try:
+                await screen.start()
+            except Exception:
+                await self.discard(screen)
+                raise
+            self.screens[number] = screen
+            return screen.describe()
+
+    async def discard(self, screen):
+        for process in screen.processes:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+async def main():
+    shutil.rmtree(RUN, ignore_errors=True)
+    os.makedirs(RUN)
+    os.chown(RUN, UID, UID)
+    for leftover in os.listdir("/tmp"):
+        if leftover.startswith(".X") or leftover.startswith("dbus-") or leftover.endswith(".log"):
+            path = os.path.join("/tmp", leftover)
+            shutil.rmtree(path) if os.path.isdir(path) and not os.path.islink(path) else os.remove(path)
+    os.makedirs("/tmp/.X11-unix")
+    os.chmod("/tmp/.X11-unix", 0o1777)
+    files.remember_packages(NAME)
+    pulse = await asyncio.create_subprocess_exec(
+        "pulseaudio", "--daemonize=no", "--exit-idle-time=-1", "--disallow-exit", "-n", "-L", f"module-native-protocol-unix auth-anonymous=1 socket={RUN}/sound",
+        env={"HOME": HOME, "XDG_RUNTIME_DIR": RUN, "PATH": os.environ["PATH"]}, user=UID, group=UID, stderr=open("/tmp/sound.log", "w"),
+    )
+    agent = Agent()
+    server = await asyncio.start_server(agent.connected, "0.0.0.0", 7000, limit=2**20)
+    print("ready", flush=True)
+    stop = asyncio.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        asyncio.get_running_loop().add_signal_handler(sig, stop.set)
+    await stop.wait()
+    server.close()
+    pulse.terminate()
+    await asyncio.gather(*(s.stop() for s in agent.screens.values()), return_exceptions=True)
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))

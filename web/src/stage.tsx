@@ -1,0 +1,235 @@
+// Shows one screen of the shared PC with everybody's mouse pointers.
+import { ChevronDown } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ToClient } from "../../shared/protocol.ts";
+import { attachInput, KEYS, press, symOf, type View } from "./input.ts";
+import { live, useLive } from "./live.ts";
+import { bestCodec, Player } from "./player.ts";
+
+export type Target = { pc: string; screen: number | null };
+export const isPhone = () => matchMedia("(max-width: 760px), (max-height: 480px) and (pointer: coarse)").matches;
+
+interface Props {
+  target: Target;
+  sound: boolean;
+  typing: boolean;
+  onTyping: (on: boolean) => void;
+  onAt: (screen: number) => void;
+  onLost: (reason: string) => void;
+  onFiles: (files: File[]) => void;
+}
+
+const HOME: View = { zoom: 1, x: 0, y: 0 };
+
+export function Stage({ target, sound, typing, onTyping, onAt, onLost, onFiles }: Props) {
+  const { state, connected } = useLive();
+  const stage = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const player = useRef<Player>(null);
+  const size = useRef({ width: 1280, height: 800 });
+  const [shown, setShown] = useState({ width: 1280, height: 800 });
+  const [fit, setFit] = useState({ width: 0, height: 0 });
+  const [view, setViewState] = useState(HOME);
+  const viewRef = useRef(HOME);
+  const [ready, setReady] = useState(false);
+  const [cursor, setCursor] = useState("default");
+  const [pointers, setPointers] = useState<Extract<ToClient, { t: "cursors" }>["list"]>([]);
+  const [dropping, setDropping] = useState(false);
+  const [phone] = useState(isPhone);
+  const current = useRef(target);
+  current.current = target;
+
+  const setView = useCallback((next: View) => {
+    viewRef.current = next;
+    setViewState(next);
+  }, []);
+
+  const wantedSize = useCallback(() => {
+    const box = stage.current!.getBoundingClientRect();
+    const factor = phone ? Math.max(1, (box.width < box.height ? 540 : 960) / box.width) : 1;
+    return { width: Math.round(box.width * factor), height: Math.round(box.height * factor) };
+  }, [phone]);
+
+  const connect = useCallback(async () => {
+    const codec = await bestCodec();
+    const { pc, screen } = current.current;
+    setReady(false);
+    setView(HOME);
+    setPointers([]);
+    player.current?.reset();
+    live.send({ t: "codec", codec });
+    if (screen === null) live.send({ t: "enter", pc, ...wantedSize(), phone });
+    else live.send({ t: "view", pc, screen });
+  }, [phone, setView, wantedSize]);
+
+  useEffect(() => {
+    const p = new Player(canvas.current!, () => setReady(true), (giveUp) => live.send(giveUp ? { t: "codec", codec: "jpeg" } : { t: "keyframe" }));
+    player.current = p;
+    live.onPacket = (packet) => p.push(packet);
+    return () => {
+      live.onPacket = () => {};
+      live.send({ t: "away" });
+      p.close();
+    };
+  }, []);
+
+  useEffect(() => {
+    live.onOpen = () => void connect();
+    if (live.connected) void connect();
+    return () => {
+      live.onOpen = () => {};
+    };
+  }, [target.pc, target.screen, connect]);
+
+  useEffect(() => live.listen((m) => {
+    if (m.t === "at" || m.t === "size") {
+      size.current = { width: m.width, height: m.height };
+      setShown(size.current);
+      if (m.t === "at") onAt(m.screen);
+    } else if (m.t === "shape") {
+      setCursor(m.png ? `url(data:image/png;base64,${m.png}) ${m.x} ${m.y}, default` : "none");
+    } else if (m.t === "cursors") setPointers(m.list);
+    else if (m.t === "lost") onLost(m.reason);
+    else if (m.t === "clip") void copyHere(m.text);
+  }), [onAt, onLost]);
+
+  useLayoutEffect(() => {
+    let timer = 0;
+    const measure = () => {
+      const box = stage.current!.getBoundingClientRect();
+      const scale = Math.min(box.width / size.current.width, box.height / size.current.height);
+      setFit({ width: size.current.width * scale, height: size.current.height * scale });
+      clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (current.current.screen === null) live.send({ t: "size", ...wantedSize() });
+      }, 250);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(stage.current!);
+    return () => {
+      observer.disconnect();
+      clearTimeout(timer);
+    };
+  }, [shown, phone, wantedSize]);
+
+  useEffect(() => attachInput(stage.current!, canvas.current!, {
+    size: () => size.current,
+    view: () => viewRef.current,
+    setView,
+    leave: () => document.querySelector<HTMLElement>(".shelf button")?.focus(),
+  }), [setView]);
+
+  useEffect(() => {
+    if (sound) player.current?.startSound();
+    else player.current?.stopSound();
+    live.send({ t: "sound", on: sound });
+  }, [sound, target.pc, target.screen]);
+
+  const pc = state?.pcs.find((p) => p.id === target.pc);
+  const people = state?.people ?? [];
+  const waiting = !connected ? "Reconnecting to the host" : pc?.status === "starting" ? `Starting ${pc.name}` : ready ? "" : "Opening the screen";
+  const scale = fit.width / shown.width;
+
+  return (<>
+    <div
+      ref={stage}
+      className="stage"
+      tabIndex={0}
+      role="application"
+      aria-label="Screen of the shared PC. Press Control, Alt and Home to leave it."
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDropping(true);
+      }}
+      onDragLeave={() => setDropping(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDropping(false);
+        if (e.dataTransfer.files.length) onFiles([...e.dataTransfer.files]);
+      }}
+    >
+      <div className="picture" style={{ width: fit.width, height: fit.height, transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}>
+        <canvas ref={canvas} width={1280} height={800} style={{ cursor }} />
+        {pointers.map((p) => {
+          const person = people.find((x) => x.id === p.person);
+          return person && (
+            <div key={p.person} className="pointer" data-down={p.down} style={{ transform: `translate(${p.x * scale}px, ${p.y * scale}px)`, color: person.color }}>
+              <svg width="20" height="22" viewBox="0 0 20 22" aria-hidden="true"><path d="M1.5 1.5v16l4.4-3.9 2.8 6.4 3.3-1.4-2.8-6.3h6z" fill="currentColor" stroke="#fff" strokeWidth="1.6" strokeLinejoin="round" /></svg>
+              <span>{person.name}</span>
+            </div>
+          );
+        })}
+      </div>
+      {waiting && <div className="veil" role="status"><span className="working" />{waiting}</div>}
+      {dropping && <div className="veil">Drop files to put them on the PC's desktop</div>}
+    </div>
+    {typing && <PhoneKeys onClose={() => onTyping(false)} />}
+  </>);
+}
+
+async function copyHere(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    live.toast("Text was copied on the PC", "info", navigator.clipboard && { label: "Copy it here too", run: () => void navigator.clipboard.writeText(text) });
+  }
+}
+
+const EXTRA: [string, number][] = [["Esc", KEYS.Escape], ["Tab", KEYS.Tab], ["←", KEYS.Left], ["↑", KEYS.Up], ["↓", KEYS.Down], ["→", KEYS.Right]];
+const NAMES: Record<string, string> = { "←": "Left", "↑": "Up", "↓": "Down", "→": "Right" };
+
+function PhoneKeys({ onClose }: { onClose: () => void }) {
+  const area = useRef<HTMLTextAreaElement>(null);
+  const [held, setHeld] = useState<number[]>([]);
+  const heldRef = useRef(held);
+  heldRef.current = held;
+  const guard = "        ";
+
+  const letGo = () => {
+    for (const sym of heldRef.current) live.send({ t: "key", sym, down: false });
+    setHeld([]);
+  };
+  const type = (sym: number) => {
+    press(sym);
+    if (heldRef.current.length) letGo();
+  };
+  useEffect(() => {
+    area.current!.value = guard;
+    area.current!.focus({ preventScroll: true });
+    return letGo;
+  }, []);
+
+  const last = useRef(guard);
+  const typed = (composing: boolean) => {
+    const box = area.current!;
+    const now = box.value;
+    let same = 0;
+    while (same < now.length && now[same] === last.current[same]) same++;
+    for (let i = same; i < last.current.length; i++) type(KEYS.BackSpace);
+    for (const char of now.slice(same)) type(symOf(char));
+    last.current = now;
+    if (composing || (now.length >= guard.length && now.length < 80)) return;
+    box.value = last.current = guard;
+    box.setSelectionRange(guard.length, guard.length);
+  };
+  const hold = (sym: number) => {
+    const down = !heldRef.current.includes(sym);
+    live.send({ t: "key", sym, down });
+    setHeld((list) => (down ? [...list, sym] : list.filter((s) => s !== sym)));
+  };
+  const keep = (e: React.PointerEvent) => e.preventDefault();
+
+  return (
+    <div className="phone-keys">
+      <textarea ref={area} aria-label="Type on the PC" autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} onInput={(e) => typed((e.nativeEvent as InputEvent).isComposing)} onBlur={onClose} />
+      <button type="button" aria-label="Hide keyboard" onClick={onClose}><ChevronDown /></button>
+      {([["Ctrl", KEYS.Control], ["Alt", KEYS.Alt]] as const).map(([name, sym]) => (
+        <button key={name} type="button" aria-pressed={held.includes(sym)} onPointerDown={keep} onClick={() => hold(sym)}>{name}</button>
+      ))}
+      {EXTRA.map(([name, sym]) => (
+        <button key={name} type="button" aria-label={NAMES[name] ?? name} onPointerDown={keep} onClick={() => type(sym)}>{name}</button>
+      ))}
+    </div>
+  );
+}

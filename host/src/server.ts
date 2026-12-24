@@ -1,0 +1,292 @@
+// Answers web requests, checks who is asking and hands live connections to the rooms.
+import { createReadStream, statSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { extname, join, normalize, sep } from "node:path";
+import { WebSocketServer } from "ws";
+import type { MergeChoice } from "../../shared/protocol.ts";
+import { config } from "./config.ts";
+import { cleanName, Pcs } from "./pcs.ts";
+import { Rooms } from "./rooms.ts";
+import { SetupState } from "./setup.ts";
+import { ShareState } from "./sharing.ts";
+import { same, Store, type StoredPerson } from "./store.ts";
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2",
+  ".png": "image/png", ".webmanifest": "application/manifest+json",
+};
+const JSON_HEAD = { "Content-Type": "application/json", "Cache-Control": "no-store" };
+const BEAT = 20_000;
+const COOKIE = "cloudpc";
+
+class Refused extends Error {
+  readonly status: number;
+  constructor(status: number, text: string) {
+    super(text);
+    this.status = status;
+  }
+}
+
+export function createHost(store = new Store(config.data)) {
+  const setup = new SetupState();
+  const pcs = new Pcs(store, () => {
+    if (setup.state.image !== "ready") throw new Error("Linux is not set up yet.");
+    return setup.image;
+  });
+  const rooms = new Rooms(store, pcs);
+  const share = new ShareState(wire);
+  rooms.sharing = () => share.state;
+  share.onChange = () => rooms.changed();
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: 1_000_000, perMessageDeflate: false });
+
+  function cookieOf(request: IncomingMessage) {
+    const found = (request.headers.cookie ?? "").split(/; */).find((part) => part.startsWith(`${COOKIE}=`));
+    return found?.slice(COOKIE.length + 1);
+  }
+
+  const personOf = (request: IncomingMessage) => store.personFrom(cookieOf(request));
+  const sameSite = (request: IncomingMessage) => {
+    const origin = request.headers.origin;
+    return !origin || (URL.canParse(origin) && new URL(origin).host === request.headers.host);
+  };
+
+  function signIn(response: ServerResponse, request: IncomingMessage, cookie: string) {
+    const safe = request.headers["x-forwarded-proto"] === "https" ? "; Secure" : "";
+    response.setHeader("Set-Cookie", `${COOKIE}=${cookie}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${safe}`);
+  }
+
+  async function bodyOf(request: IncomingMessage): Promise<Record<string, any>> {
+    let text = "";
+    for await (const part of request) {
+      text += part;
+      if (text.length > 1_000_000) throw new Refused(413, "That is too much at once.");
+    }
+    try {
+      const value = text ? JSON.parse(text) : {};
+      if (value && typeof value === "object") return value;
+    } catch {}
+    throw new Refused(400, "That request could not be read.");
+  }
+
+  function reply(response: ServerResponse, status: number, value: unknown) {
+    if (!response.headersSent) response.writeHead(status, JSON_HEAD);
+    response.end(JSON.stringify(value ?? null));
+  }
+
+  function pageFile(path: string) {
+    const file = normalize(join(config.web, decodeURIComponent(path)));
+    if (file.startsWith(config.web + sep) && extname(file)) {
+      try {
+        if (statSync(file).isFile()) return file;
+      } catch {}
+      return null;
+    }
+    return join(config.web, "index.html");
+  }
+
+  function sendPage(path: string, response: ServerResponse) {
+    const file = pageFile(path);
+    if (!file) return void response.writeHead(404).end();
+    const lasting = path.startsWith("/assets/");
+    response.writeHead(200, { "Content-Type": TYPES[extname(file)] ?? "application/octet-stream", "Cache-Control": lasting ? "public, max-age=31536000, immutable" : "no-cache" });
+    createReadStream(file).on("error", () => response.destroy()).pipe(response);
+  }
+
+  function requirePc(person: StoredPerson, id: string) {
+    const pc = pcs.get(id);
+    if (!store.canUse(person, pc)) throw new Refused(403, "You are not invited to this PC.");
+    return pc;
+  }
+
+  function requireHost(person: StoredPerson) {
+    if (!person.host) throw new Refused(403, "Only the host can do that.");
+  }
+
+  async function api(request: IncomingMessage, response: ServerResponse, url: URL) {
+    const method = request.method ?? "GET";
+    const parts = url.pathname.split("/").slice(2).map(decodeURIComponent);
+    const [area, id = "", action = "", extra = ""] = parts;
+    if (method !== "GET" && !sameSite(request)) throw new Refused(403, "This request came from another website.");
+
+    if (area === "invite" && method === "GET") {
+      const pc = Object.values(store.state.pcs).find((p) => p.invite && same(p.invite, id));
+      if (!pc) throw new Refused(404, "This invitation no longer works. Ask for a new link.");
+      return reply(response, 200, { name: pc.name, id: pc.id });
+    }
+    if (area === "join" && method === "POST") {
+      const body = await bodyOf(request);
+      const pc = Object.values(store.state.pcs).find((p) => p.invite && same(p.invite, String(body.token)));
+      if (!pc) throw new Refused(404, "This invitation no longer works. Ask for a new link.");
+      const known = personOf(request);
+      if (known) {
+        if (!known.host && !known.roots.includes(pc.id)) known.roots.push(pc.id);
+        store.save();
+      } else signIn(response, request, store.addPerson(cleanName(body.name, "Guest"), false, pc.id).cookie);
+      return reply(response, 200, { pc: pc.id });
+    }
+
+    const person = personOf(request);
+    if (!person) throw new Refused(401, "Open your invitation link to join.");
+    if (area === "me") {
+      if (method === "PATCH") {
+        person.name = cleanName((await bodyOf(request)).name, person.name);
+        store.save();
+        rooms.changed();
+      }
+      return reply(response, 200, { id: person.id, name: person.name, host: person.host });
+    }
+    if (area === "setup") {
+      requireHost(person);
+      if (method === "POST") void setup.build();
+      else await setup.check();
+      return reply(response, 200, setup.state);
+    }
+    if (area === "share" && method === "POST") {
+      requireHost(person);
+      const body = await bodyOf(request);
+      if (typeof body.home === "boolean") await share.setHome(body.home);
+      if (typeof body.internet === "boolean") share.setInternet(body.internet);
+      return reply(response, 200, share.state);
+    }
+    if (area === "people" && method === "DELETE") {
+      requireHost(person);
+      const other = store.state.people[id];
+      if (!other || other.host) throw new Refused(404, "This person is not here.");
+      delete store.state.people[id];
+      store.save();
+      rooms.kick(id);
+      rooms.changed();
+      return reply(response, 200, {});
+    }
+    if (area !== "pcs") throw new Refused(404, "Not found.");
+
+    if (!id && method === "POST") {
+      requireHost(person);
+      return reply(response, 200, { id: await pcs.create(cleanName((await bodyOf(request)).name, "My PC"), person.id) });
+    }
+    if (id === "open" && method === "POST") {
+      requireHost(person);
+      return reply(response, 200, await pcs.open(request, person.id));
+    }
+    const pc = requirePc(person, id);
+    const owner = person.host || pc.createdBy === person.id;
+    if (!action && method === "PATCH") {
+      if (!owner) throw new Refused(403, "Only the person who made it can rename it.");
+      pcs.rename(id, cleanName((await bodyOf(request)).name, pc.name));
+      return reply(response, 200, {});
+    }
+    if (!action && method === "DELETE") {
+      if (!owner) throw new Refused(403, "Only the person who made it can delete it.");
+      await pcs.remove(id);
+      return reply(response, 200, {});
+    }
+    if (action === "link" && method === "GET") return reply(response, 200, { link: share.link(pcs.get(pc.root).invite) });
+    if (action === "link" && method === "POST") {
+      requireHost(person);
+      pcs.renewInvite(id);
+      return reply(response, 200, { link: share.link(pcs.get(pc.root).invite) });
+    }
+    if (action === "on" && method === "POST") {
+      await pcs.on(id);
+      return reply(response, 200, {});
+    }
+    if (action === "off" && method === "POST") {
+      if (!owner) throw new Refused(403, "Only the person who made it can turn it off.");
+      await pcs.off(id);
+      return reply(response, 200, {});
+    }
+    if (action === "branch" && method === "POST") {
+      const name = cleanName((await bodyOf(request)).name, `${person.name}'s branch`);
+      return reply(response, 200, { id: await pcs.branch(id, name, person.id) });
+    }
+    if (action === "merge" && method === "GET") return reply(response, 200, await pcs.planMerge(id));
+    if (action === "merge" && method === "POST") {
+      const body = await bodyOf(request);
+      const choices = Object.fromEntries(Object.entries(body.choices ?? {}).filter(([, v]) => ["ours", "theirs", "both"].includes(v as string))) as Record<string, MergeChoice>;
+      return reply(response, 200, await pcs.applyMerge(id, String(body.id), choices));
+    }
+    if (action === "screens" && method === "DELETE") {
+      await rooms.closeScreen(id, Number(extra), person);
+      return reply(response, 200, {});
+    }
+    if (action === "programs") {
+      const agent = await pcs.on(id);
+      if (method === "GET") return reply(response, 200, await agent.call({ op: "installed" }));
+      const names = (await bodyOf(request)).packages;
+      if (!Array.isArray(names) || !names.length || names.length > 20) throw new Refused(400, "Choose a program first.");
+      return reply(response, 200, await agent.call({ op: "install", packages: names.map(String) }, 1_800_000));
+    }
+    if (action === "files" && method === "GET") {
+      return reply(response, 200, await (await pcs.on(id)).call({ op: "list", path: url.searchParams.get("path") ?? "" }));
+    }
+    if (action === "file") {
+      const path = url.searchParams.get("path") ?? "";
+      if (!path || path.includes("\0")) throw new Refused(400, "Choose a file first.");
+      if (method === "PUT") {
+        if (Number(request.headers["content-length"] ?? 0) > config.uploadLimit) throw new Refused(413, "This file is larger than 4 GB.");
+        await pcs.upload(id, path, request, request.headers["content-length"] ?? "");
+        return reply(response, 200, {});
+      }
+      const folder = url.searchParams.get("folder") === "1";
+      const name = (path.split("/").pop() || "home") + (folder ? ".tar.gz" : "");
+      return sendDownload(response, name, () => pcs.download(id, path, response));
+    }
+    if (action === "save" && method === "GET") {
+      return sendDownload(response, `${pc.name}.cloudpc`, () => pcs.save(id, response));
+    }
+    throw new Refused(404, "Not found.");
+  }
+
+  async function sendDownload(response: ServerResponse, name: string, work: () => Promise<void>) {
+    response.setHeader("Content-Type", "application/octet-stream");
+    response.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(name).replaceAll("'", "%27")}`);
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    await work();
+  }
+
+  async function handle(request: IncomingMessage, response: ServerResponse) {
+    const url = new URL(request.url ?? "/", "http://host");
+    let waiting = false;
+    const beat = setInterval(() => {
+      if (!waiting && (!request.complete || response.headersSent || response.hasHeader("Content-Disposition"))) return;
+      if (!waiting) response.writeHead(200, JSON_HEAD);
+      waiting = true;
+      response.write(" ");
+    }, BEAT);
+    response.setHeader("Referrer-Policy", "no-referrer");
+    response.setHeader("X-Frame-Options", "DENY");
+    response.setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; frame-ancestors 'none'");
+    try {
+      if (url.pathname === "/host") {
+        if (!same(url.searchParams.get("key") ?? "", store.state.hostKey)) throw new Refused(403, "This host link is not valid.");
+        if (!personOf(request)?.host) {
+          signIn(response, request, store.addPerson("Host", true).cookie);
+        }
+        response.writeHead(303, { Location: "/" }).end();
+      } else if (url.pathname.startsWith("/api/")) await api(request, response, url);
+      else if (request.method === "GET") sendPage(url.pathname, response);
+      else response.writeHead(405).end();
+    } catch (problem) {
+      if (response.headersSent && !waiting) return void response.destroy();
+      const known = problem instanceof Refused;
+      reply(response, known ? problem.status : 409, { error: (problem as Error).message });
+    } finally {
+      clearInterval(beat);
+      if (!request.complete) request.resume();
+    }
+  }
+
+  function wire(server: Server) {
+    server.on("request", (request, response) => void handle(request, response));
+    server.requestTimeout = 0;
+    server.on("upgrade", (request, socket, head) => {
+      const person = personOf(request);
+      if (request.url !== "/live" || !request.headers.origin || !sameSite(request) || !person) return void socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+      sockets.handleUpgrade(request, socket, head, (ws) => rooms.connect(ws, person));
+    });
+  }
+
+  const server = createServer();
+  wire(server);
+  return { server, store, setup, pcs, rooms, share };
+}
