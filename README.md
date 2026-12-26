@@ -31,7 +31,7 @@ npm start
 - **Watch and work side by side.** Drag any screen out of the bottom row. It becomes a small live window, or a window of its own for your second monitor.
 - **Phone.** The same link works on a phone, with its own layout and keyboard.
 - **Tools for coding.** VS Code, Node.js, Python, Git, the GitHub command line and SSH are installed, with [ArtCraft](https://getartcraft.com) programs for documents, spreadsheets, slides and PDF files. Chrome, VLC and a program for ZIP, RAR and 7z are installed too. Firefox, Java, C and C++, Go, Rust, PHP and more are one click away, and so are the apps of Claude and ChatGPT. Gemini has no Linux app, so it opens in a Chrome window of its own.
-- **Your own dock.** Right click a program to pin it. A right click on the clock moves the dock to another side or changes its size, and its small arrow folds it away.
+- **Your own dock.** Right click a program to pin it or to take it off the dock, and drag the icons into your order. A right click on the clock moves the dock to another side or changes its size, and its small arrow folds it away.
 - **Find everything.** The magnifying glass at the bottom searches all installed programs and your files.
 - **Files.** Upload and download files or whole folders, or drag them in. Cloud-PC asks before it copies, and you can cancel and keep working meanwhile. Drag a file from the desktop of the PC out of the picture to save it on your computer, or onto another screen in the row.
 - **Graphics card.** If the computer of the host has a suitable card, the host can switch on **Use it for games and 3D** for a PC. Browser games and 3D pages run smoothly then. The card can also send the picture, which takes work off the processor.
