@@ -6,7 +6,8 @@ import type { Sharing } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
 import { docker, dockerEnv } from "./docker.ts";
 
-const TUNNEL = "cloudpc-tunnel";
+// Two hosts on one computer must not switch off each other's link.
+const TUNNEL = config.port === 4700 ? "cloudpc-tunnel" : `cloudpc-tunnel-${config.port}`;
 
 export class ShareState {
   state: Sharing = { home: false, internet: "off", problem: "" };
