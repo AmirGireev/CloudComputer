@@ -31,6 +31,7 @@ host.server.listen(config.port, "127.0.0.1", async () => {
   await host.setup.check();
   if (app && host.setup.state.docker === "off") host.setup.wake();
   if (host.setup.state.docker === "ready") await host.pcs.recover().catch((problem) => console.error(problem.message));
+  host.twins.start();
 });
 
 if (app) {
@@ -44,6 +45,8 @@ if (app) {
     if (data !== "quit") return;
     if (host.share.state.internet !== "off") host.share.clear();
     await Promise.allSettled(host.pcs.running().map((id) => host.pcs.off(id)));
+    await host.pcs.restAll();
+    await host.peers.tell();
     app.postMessage({ t: "done" });
   });
 }

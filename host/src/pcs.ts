@@ -5,11 +5,12 @@ import { pipeline } from "node:stream/promises";
 import type { MergeChoice, MergePlan, MergeResult, PcStatus } from "../../shared/protocol.ts";
 import { Agent } from "./agent.ts";
 import { config } from "./config.ts";
-import { docker, finished, pipeBetween, pipeInto, pipeOut, start } from "./docker.ts";
+import { docker, DockerError, finished, pipeBetween, pipeInto, pipeOut, start } from "./docker.ts";
 import { NETWORK, protectNetwork } from "./setup.ts";
 import { secret, shortId, type Store, type StoredPc } from "./store.ts";
 
-const SHARED = /^[ACD] (\/home\/pc|\/usr\/local|\/opt|\/srv)\//;
+export const SHARED = /^[ACD] (\/home\/pc|\/usr\/local|\/opt|\/srv)\//;
+const AGENT_VERSION = 5, QUIET = 90_000;
 const EXPORT_SKIP = [".cache", ".mozilla", ".config/mozilla", ".config/google-chrome", ".config/Code", ".local/share/Trash", ".config/pulse"];
 
 interface Live {
@@ -26,7 +27,7 @@ interface PendingMerge {
   programs: string[];
 }
 
-const container = (id: string) => `cloudpc-${id}`;
+export const container = (id: string) => `cloudpc-${id}`;
 
 export function cleanName(name: unknown, fallback: string) {
   const text = String(name ?? "").replace(/[\p{C}<>]/gu, "").replace(/\s+/g, " ").trim().slice(0, 40);
@@ -38,6 +39,12 @@ export class Pcs {
   onChange = () => {};
   onAgent = (_pc: StoredPc, _agent: Agent) => {};
   onGone = (_id: string) => {};
+  beforeOn = async (_pc: StoredPc, _anyway: boolean) => {};
+  beforeOff = async (_pc: StoredPc, _agent: Agent) => {};
+  onRemove = async (_pc: StoredPc) => {};
+  private hidden = new Map<string, { agent: Agent; timer?: NodeJS.Timeout }>();
+  private holds = new Map<string, number>();
+  private turns = new Map<string, Promise<unknown>>();
   private starting = new Map<string, Promise<Agent>>();
   private guarding: Promise<void> | null = null;
   private merges = new Map<string, PendingMerge>();
@@ -77,75 +84,159 @@ export class Pcs {
 
   async recover() {
     const running = (await docker(["ps", "--filter", "label=cloudpc", "--format", "{{.Names}}"])).split("\n");
-    await Promise.allSettled(Object.keys(this.store.state.pcs).filter((id) => running.includes(container(id))).map((id) => this.on(id)));
+    await Promise.allSettled(Object.values(this.store.state.pcs).filter((pc) => running.includes(container(pc.id))).map((pc) => (pc.twin && !pc.twin.on ? docker(["stop", "-t", "8", container(pc.id)]) : this.on(pc.id, true))));
   }
 
   async create(name: string, by: string) {
     const id = shortId();
-    this.add({ id, name, root: id, parent: null, image: this.image(), token: secret(), invite: secret(), createdBy: by, createdAt: Date.now() });
+    this.add({ id, name, root: id, parent: null, image: this.newest(), token: secret(), invite: secret(), createdBy: by, createdAt: Date.now() });
     await this.on(id);
     return id;
   }
 
-  private add(pc: StoredPc) {
+  newest() {
+    return this.image();
+  }
+
+  note(id: string, note: string) {
+    this.set(id, { note });
+  }
+
+  add(pc: StoredPc) {
     this.store.state.pcs[pc.id] = pc;
     this.store.save();
     this.live.set(pc.id, { status: "off", note: "", agent: null });
     this.onChange();
   }
 
-  on(id: string) {
+  on(id: string, anyway = false) {
     const agent = this.live.get(id)?.agent;
     if (agent) return Promise.resolve(agent);
     let task = this.starting.get(id);
     if (!task) {
-      task = this.boot(this.get(id)).finally(() => this.starting.delete(id));
+      task = this.boot(this.get(id), anyway).finally(() => this.starting.delete(id));
       this.starting.set(id, task);
     }
     return task;
   }
 
-  private async boot(pc: StoredPc) {
+  private turn<T>(id: string, work: () => Promise<T>) {
+    const next = (this.turns.get(id) ?? Promise.resolve()).catch(() => {}).then(work);
+    this.turns.set(id, next.catch(() => {}));
+    return next;
+  }
+
+  private async raise(pc: StoredPc) {
     const name = container(pc.id);
+    const known = (await docker(["ps", "-a", "--filter", `name=^${name}$`, "--format", "{{.State}}"])).trim();
+    await this.protect();
+    if (known !== "running") {
+      if (known) {
+        await this.limit(pc.id, false);
+        await docker(["start", name]);
+      } else await docker(this.runArguments(pc));
+    }
+    const port = async () => Number(/127\.0\.0\.1:(\d+)/.exec(await docker(["port", name, "7000/tcp"]))?.[1]);
+    const agent = await Agent.open(await port(), pc.token, 45_000);
+    if (agent.version === AGENT_VERSION) return agent;
+    agent.close();
+    await docker(["restart", "-t", "8", name]);
+    return Agent.open(await port(), pc.token, 45_000);
+  }
+
+  quiet(id: string): Promise<Agent> {
+    const ready = () => this.live.get(id)?.agent ?? this.hidden.get(id)?.agent;
+    const agent = ready();
+    if (agent) return (this.restQuiet(id), Promise.resolve(agent));
+    return this.turn(id, async () => {
+      const known = ready();
+      if (known) return known;
+      const agent = await this.raise(this.get(id));
+      this.hide(id, agent);
+      return agent;
+    });
+  }
+
+  private hide(id: string, agent: Agent) {
+    this.hidden.set(id, { agent });
+    agent.on("closed", () => {
+      const known = this.hidden.get(id);
+      if (known?.agent !== agent) return;
+      clearTimeout(known.timer);
+      this.hidden.delete(id);
+    });
+    this.restQuiet(id);
+  }
+
+  private restQuiet(id: string) {
+    const known = this.hidden.get(id);
+    if (!known) return;
+    clearTimeout(known.timer);
+    known.timer = setTimeout(() => void this.turn(id, () => this.endQuiet(id)).catch(() => {}), QUIET);
+  }
+
+  holdQuiet(id: string) {
+    const hold = (change: number) => {
+      this.holds.set(id, Math.max(0, (this.holds.get(id) ?? 0) + change));
+      this.restQuiet(id);
+    };
+    hold(1);
+    return () => hold(-1);
+  }
+
+  private async endQuiet(id: string) {
+    const known = this.hidden.get(id);
+    if (!known || this.live.get(id)?.agent || this.starting.has(id)) return;
+    if (this.holds.get(id)) return this.restQuiet(id);
+    clearTimeout(known.timer);
+    this.hidden.delete(id);
+    known.agent.close();
+    await docker(["stop", "-t", "8", container(id)]).catch(() => {});
+  }
+
+  async restAll() {
+    this.holds.clear();
+    await Promise.allSettled([...this.hidden.keys()].map((id) => this.turn(id, () => this.endQuiet(id))));
+  }
+
+  private async boot(pc: StoredPc, anyway: boolean) {
     this.set(pc.id, { status: "starting", note: "" });
     try {
-      const known = (await docker(["ps", "-a", "--filter", `name=^${name}$`, "--format", "{{.State}}"])).trim();
-      await this.protect();
-      if (known !== "running") {
-        const running = [...this.live.values()].filter((l) => l.agent).length, most = this.store.settings.running;
-        if (running >= most) throw new Error(`Only ${most} ${most === 1 ? "PC" : "PCs"} can run at the same time. Turn one off first.`);
-        if (known) {
-          await this.limit(pc.id, false);
-          await docker(["start", name]);
-        }
-        else await docker(this.runArguments(pc));
-      }
-      const port = Number(/127\.0\.0\.1:(\d+)/.exec(await docker(["port", name, "7000/tcp"]))?.[1]);
-      const agent = await Agent.open(port, pc.token, 45_000);
+      const running = [...this.live.values()].filter((l) => l.agent).length, most = this.store.settings.running;
+      if (running >= most) throw new Error(`Only ${most} ${most === 1 ? "PC" : "PCs"} can run at the same time. Turn one off first.`);
+      await this.beforeOn(pc, anyway);
+      const agent = await this.turn(pc.id, async () => {
+        const known = this.hidden.get(pc.id);
+        clearTimeout(known?.timer);
+        this.hidden.delete(pc.id);
+        return known?.agent ?? this.raise(pc);
+      });
       agent.on("closed", () => {
         if (this.live.get(pc.id)?.agent !== agent) return;
         this.set(pc.id, { agent: null, status: "off" });
         this.onGone(pc.id);
       });
-      if (pc.given) {
+      if (pc.given || pc.twin) {
         delete pc.given;
+        if (pc.twin) pc.twin.on = true;
         this.store.save();
       }
       this.set(pc.id, { status: "on", agent });
       this.onAgent(pc, agent);
       return agent;
     } catch (problem) {
-      this.set(pc.id, { status: "error", note: (problem as Error).message.split("\n")[0]! });
+      const held = pc.twin && !(problem instanceof DockerError);
+      this.set(pc.id, held ? { status: "off", note: "" } : { status: "error", note: (problem as Error).message.split("\n")[0]! });
       throw problem;
     }
   }
 
-  async applyLimits() {
-    await Promise.all([...this.live].filter(([, l]) => l.agent).map(([id]) => this.limit(id, true)));
+  async applyLimits(root: string) {
+    await Promise.all([...this.live].filter(([id, l]) => l.agent && this.get(id).root === root).map(([id]) => this.limit(id, true)));
   }
 
   private async limit(id: string, inUse: boolean) {
-    const name = container(id), { memoryGb, cpus } = this.store.settings;
+    const name = container(id), { memoryGb, cpus } = this.store.rules(this.get(id));
     const now = Number(await docker(["inspect", name, "--format", "{{.HostConfig.Memory}}"]));
     const memory = inUse && memoryGb * 2 ** 30 < now ? [] : ["--memory", `${memoryGb}g`, "--memory-swap", `${memoryGb * 2}g`];
     await docker(["update", "--cpus", String(cpus), ...memory, name]);
@@ -157,8 +248,8 @@ export class Pcs {
   }
 
   private runArguments(pc: StoredPc) {
-    const { memoryGb, cpus } = this.store.settings;
-    const limits = ["--memory", `${memoryGb}g`, "--memory-swap", `${memoryGb * 2}g`, "--cpus", String(cpus), "--pids-limit", "3000", "--shm-size", "1g"];
+    const { memoryGb, cpus } = this.store.rules(pc);
+    const limits = ["--memory", `${memoryGb}g`, "--memory-swap", `${memoryGb * 2}g`, "--cpus", String(cpus), "--pids-limit", "3000", "--shm-size", "1g", "--security-opt", `seccomp=${config.image}/seccomp.json`];
     return [
       "run", "-d", "--init", "--name", container(pc.id), "--hostname", "cloud-pc", "--label", "cloudpc", "--network", NETWORK, ...limits,
       "--cap-drop", "NET_RAW", "--cap-drop", "MKNOD", "-p", "127.0.0.1::7000", "-e", `CLOUDPC_TOKEN=${pc.token}`, "-e", `CLOUDPC_ID=${pc.id}`,
@@ -170,11 +261,22 @@ export class Pcs {
   async off(id: string) {
     this.get(id);
     await this.starting.get(id)?.catch(() => {});
-    const { agent } = this.state(id);
+    const { agent } = this.state(id), pc = this.get(id);
+    if (agent && pc.twin) this.hide(id, agent);
     this.set(id, { status: "busy", note: "Turning off", agent: null });
     this.onGone(id);
-    agent?.close();
-    await docker(["stop", "-t", "8", container(id)]).catch(() => {});
+    if (agent) await this.beforeOff(pc, agent);
+    if (pc.twin) {
+      pc.twin.on = false;
+      this.store.save();
+    }
+    await this.turn(id, async () => {
+      if (this.holds.get(id) && this.hidden.has(id)) return this.restQuiet(id);
+      clearTimeout(this.hidden.get(id)?.timer);
+      this.hidden.delete(id);
+      agent?.close();
+      await docker(["stop", "-t", "8", container(id)]).catch(() => {});
+    });
     this.set(id, { status: "off", note: "" });
   }
 
@@ -182,12 +284,17 @@ export class Pcs {
     const pc = this.get(id);
     if (this.children(id).length) throw new Error("Delete its copies first.");
     await this.off(id);
+    await this.onRemove(pc);
+    this.hidden.get(id)?.agent.close();
     await docker(["rm", "-f", container(id)]).catch(() => {});
     if (pc.parent) await docker(["rmi", pc.image]).catch(() => {});
     if (pc.parent) await this.live.get(pc.parent)?.agent?.call({ op: "forget", branch: id }).catch(() => {});
     delete this.store.state.pcs[id];
     this.live.delete(id);
-    for (const person of Object.values(this.store.state.people)) person.roots = person.roots.filter((root) => root !== id);
+    for (const person of Object.values(this.store.state.people)) {
+      person.roots = person.roots.filter((root) => root !== id);
+      if (person.starts) person.starts = person.starts.filter((root) => root !== id);
+    }
     this.store.save();
     this.onChange();
   }
@@ -212,7 +319,8 @@ export class Pcs {
 
   async branch(id: string, name: string, by: string) {
     const from = this.get(id);
-    await this.on(id);
+    if (from.twin?.first) throw new Error(`${from.name} is still being copied to this computer.`);
+    if (!from.twin) await this.on(id);
     const copy = shortId();
     const image = `cloudpc/branch:${copy}`;
     this.set(id, { note: "Making a copy" });

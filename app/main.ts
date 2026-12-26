@@ -52,11 +52,13 @@ function openWindow() {
   }
   if (!link) return;
   win = new BrowserWindow({ width: 1360, height: 860, minWidth: 420, minHeight: 480, show: false, title: "Cloud-PC", icon: picture("icon.png"), backgroundColor: "#51356f" });
-  const home = new URL(link).origin;
+  const own = (url: string) => /^http:\/\/localhost:\d+\//.test(url);
   win.once("ready-to-show", () => win?.show());
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith(`${home}/second/`)) {
-      const here = screen.getDisplayMatching(win!.getBounds()), other = screen.getAllDisplays().find((display) => display.id !== here.id);
+  win.webContents.setWindowOpenHandler(({ url, features }) => {
+    if (own(url) && new URL(url).pathname.startsWith("/screen/")) {
+      const here = screen.getDisplayMatching(win!.getBounds()), [left, top] = ["left", "top"].map((name) => new RegExp(`${name}=(-?\\d+)`).exec(features)?.[1]);
+      const dropped = left && top ? screen.getDisplayNearestPoint({ x: Number(left) + 640, y: Number(top) + 60 }) : screen.getAllDisplays().find((display) => display.id !== here.id);
+      const other = dropped?.id === here.id ? undefined : dropped;
       const { x, y, width, height } = (other ?? here).workArea, share = other ? 1 : 0.8;
       const size = { width: Math.round(width * share), height: Math.round(height * share) };
       return { action: "allow", overrideBrowserWindowOptions: { x: x + width - size.width, y: y + height - size.height, ...size, minWidth: 420, minHeight: 320, title: "Cloud-PC", icon: picture("icon.png"), backgroundColor: "#51356f" } };
@@ -65,7 +67,7 @@ function openWindow() {
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (event) => {
-    if (new URL(event.url).origin !== home) event.preventDefault();
+    if (!own(event.url)) event.preventDefault();
   });
   win.on("close", (event) => {
     if (quitting) return;
@@ -103,7 +105,7 @@ async function quit() {
   win?.hide();
   tray?.setToolTip("Cloud-PC is turning off");
   host?.postMessage("quit");
-  setTimeout(() => app.exit(), 60_000);
+  setTimeout(() => app.exit(), 6 * 60_000);
 }
 
 if (!app.requestSingleInstanceLock()) app.exit();

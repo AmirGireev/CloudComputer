@@ -13,7 +13,7 @@ export class ShareState {
   onChange = () => {};
   private home: Server | null = null;
   private tunnel: ChildProcess | null = null;
-  private address = "";
+  address = "";
   private readonly wire: (server: Server) => void;
 
   constructor(wire: (server: Server) => void) {

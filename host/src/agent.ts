@@ -51,6 +51,7 @@ interface AgentEvents {
 }
 
 export class Agent extends EventEmitter<AgentEvents> {
+  version = 0;
   private waiting = new Map<number, { done: (value: any) => void; fail: (e: Error) => void }>();
   private next = 1;
   private readonly socket: Socket;
@@ -101,6 +102,7 @@ export class Agent extends EventEmitter<AgentEvents> {
       });
       agent.once("message", (message) => {
         clearTimeout(timer);
+        agent.version = message.version ?? 0;
         if (message.op === "ready") done(agent);
         else socket.destroy();
       });
@@ -112,6 +114,7 @@ export class Agent extends EventEmitter<AgentEvents> {
   }
 
   call<T = unknown>(message: object, timeout = 30_000) {
+    if (this.socket.destroyed) return Promise.reject(new Error("the PC stopped answering"));
     const id = this.next++;
     return new Promise<T>((done, fail) => {
       const timer = setTimeout(() => {

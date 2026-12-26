@@ -2,8 +2,23 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Settings } from "../../shared/protocol.ts";
+import type { Rules, Settings } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
+
+export interface StoredTwin {
+  id: string;
+  owner: string;
+  me: string;
+  members: { key: string; name: string }[];
+  seen: Record<string, { book: string; top: number }>;
+  book: string;
+  top: number;
+  at: number;
+  first?: boolean;
+  on?: boolean;
+  refused?: string[];
+  beside?: string[];
+}
 
 export interface StoredPc {
   id: string;
@@ -16,6 +31,8 @@ export interface StoredPc {
   createdBy: string;
   createdAt: number;
   given?: boolean;
+  rules?: Partial<Rules>;
+  twin?: StoredTwin;
 }
 
 export interface StoredPerson {
@@ -25,7 +42,8 @@ export interface StoredPerson {
   host: boolean;
   secret: string;
   roots: string[];
-  mayStart?: boolean;
+  starts?: string[];
+  computer?: string;
 }
 
 interface State {
@@ -34,9 +52,16 @@ interface State {
   people: Record<string, StoredPerson>;
   settings?: Partial<Settings>;
   homeOpen?: boolean;
+  identity?: string;
+}
+
+interface OldState {
+  settings?: Partial<Rules & Settings>;
+  people: Record<string, StoredPerson & { mayStart?: boolean }>;
 }
 
 export const MOST_PEOPLE = 8;
+export const MOST_SCREENS = 4;
 export const COLORS = ["#d9452b", "#1f6fd1", "#1c8a55", "#b3427f", "#c77a00", "#6a51c9", "#0f8593", "#7d5a3c"];
 export const secret = () => randomBytes(24).toString("base64url");
 export const shortId = () => randomBytes(5).toString("hex");
@@ -57,6 +82,22 @@ export class Store {
       this.state = { hostKey: secret(), pcs: {}, people: {} };
       this.save();
     }
+    this.update();
+  }
+
+  private update() {
+    const old = this.state as OldState, { people, memoryGb, cpus, ...rest } = old.settings ?? {};
+    const rules = JSON.parse(JSON.stringify({ people, memoryGb, cpus })) as Partial<Rules>;
+    if (Object.keys(rules).length) {
+      for (const pc of Object.values(this.state.pcs)) if (!pc.parent) pc.rules = { ...rules, ...pc.rules };
+      this.state.settings = rest;
+    }
+    const allowed = Object.values(old.people).filter((person) => person.mayStart !== undefined);
+    for (const person of allowed) {
+      if (person.mayStart) person.starts = [...person.roots];
+      delete person.mayStart;
+    }
+    if (Object.keys(rules).length || allowed.length) this.save();
   }
 
   save() {
@@ -64,8 +105,21 @@ export class Store {
     renameSync(`${this.path}.new`, this.path);
   }
 
+  identity() {
+    if (!this.state.identity) {
+      this.state.identity = randomBytes(32).toString("hex");
+      this.save();
+    }
+    return this.state.identity;
+  }
+
   get settings(): Settings {
-    return { people: MOST_PEOPLE, memoryGb: config.memoryGb, cpus: config.cpus, running: config.running, autostart: false, ...this.state.settings };
+    return { running: config.running, autostart: false, ...this.state.settings };
+  }
+
+  rules(pc: StoredPc): Rules {
+    const own = this.state.pcs[pc.root]?.rules;
+    return { people: MOST_PEOPLE, screens: MOST_SCREENS, memoryGb: config.memoryGb, cpus: config.cpus, start: false, copy: true, programs: true, invite: true, ...own };
   }
 
   addPerson(name: string, host: boolean, root?: string) {
@@ -94,6 +148,10 @@ export class Store {
   }
 
   mayStart(person: StoredPerson, pc: StoredPc) {
-    return this.owns(person, pc) || person.mayStart === true;
+    return this.owns(person, pc) || this.rules(pc).start || person.starts?.includes(pc.root) === true;
+  }
+
+  may(person: StoredPerson, pc: StoredPc, what: "copy" | "programs" | "invite") {
+    return person.host || this.rules(pc)[what];
   }
 }

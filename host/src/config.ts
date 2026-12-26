@@ -16,5 +16,6 @@ export const config = {
   cpus: number("CLOUDPC_CPUS", Math.max(2, cpus().length - 2)),
   running: number("CLOUDPC_MAX_RUNNING", 4),
   addresses: { claude: process.env.CLOUDPC_CLAUDE_URL, openai: process.env.CLOUDPC_OPENAI_URL, gemini: process.env.CLOUDPC_GEMINI_URL },
+  bootstrap: process.env.CLOUDPC_BOOTSTRAP ? [{ host: "127.0.0.1", port: Number(process.env.CLOUDPC_BOOTSTRAP) }] : undefined,
   uploadLimit: 4 * 2 ** 30,
 };
