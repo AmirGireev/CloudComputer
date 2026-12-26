@@ -17,6 +17,7 @@ import carry
 import docks
 import files
 import looks
+import walls
 import wire
 from arbiter import Arbiter
 from media import KINDS, AudioStream, VideoStream, park
@@ -84,6 +85,7 @@ class Screen:
 
     async def start(self):
         docks.forget()
+        wall = self._first_wall()
         folder, sock = f"{RUN}/{self.number}", f"{RUN}/{self.number}/vnc"
         width, height = self.parts[0]
         os.makedirs(folder, mode=0o700, exist_ok=True)
@@ -119,8 +121,15 @@ class Screen:
         self.loop.add_reader(self.watch.fileno(), self._events)
         self.tasks.append(asyncio.create_task(self._work()))
         await self.sound()
-        await self.spawn("dbus-run-session", "--", "sh", "-c", 'echo "$DBUS_SESSION_BUS_ADDRESS" > "$XDG_RUNTIME_DIR/bus"; python3 /opt/cloudpc/agent/looks.py trust & exec /opt/cloudpc/session.sh')
+        await self.spawn("dbus-run-session", "--", "sh", "-c", 'echo "$DBUS_SESSION_BUS_ADDRESS" > "$XDG_RUNTIME_DIR/bus"; python3 /opt/cloudpc/agent/looks.py trust & ' + wall + 'exec /opt/cloudpc/session.sh')
         self._read_shape()
+
+    def _first_wall(self):
+        try:
+            return walls.begin(self.number)
+        except Exception as problem:
+            print("the background stays as it was:", repr(problem), flush=True)
+            return ""
 
     async def trust(self):
         with open(f"{RUN}/{self.number}/bus") as source:
@@ -155,6 +164,7 @@ class Screen:
 
     async def stop(self):
         self.quiet()
+        walls.take_down(self.number)
         self.loop.remove_reader(self.watch.fileno())
         for task in self.tasks:
             task.cancel()
@@ -238,6 +248,8 @@ class Screen:
         free = [part for part in range(MOST_PARTS) if part not in self.parts]
         if not free:
             raise ValueError(f"nobody can have more than {MOST_PARTS} screens")
+        walls.draw(self.number, free[0])
+        await self._hang([*self.parts, free[0]])
         await self._resize({**self.parts, free[0]: fitting(width, height)})
         self.tasks.append(asyncio.create_task(self._dock()))
         return free[0]
@@ -245,7 +257,13 @@ class Screen:
     async def remove_part(self, part):
         if part in self.parts and len(self.parts) > 1:
             await self._resize({number: size for number, size in self.parts.items() if number != part})
+            walls.take_down(self.number, part)
+            await self._hang(self.parts)
             self.tasks.append(asyncio.create_task(self._dock()))
+
+    async def _hang(self, parts):
+        if run := docks.helper(self):
+            await walls.hang(run, self.number, parts)
 
     async def _dock(self):
         async with self.docking:

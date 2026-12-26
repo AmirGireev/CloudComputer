@@ -139,7 +139,7 @@ class TwinTest(unittest.TestCase):
         self.assertEqual(self.read(), {"a.txt": "typing right now"})
 
     def test_private_places_stay(self):
-        for path in ("/home/pc/.cache/x", "/home/pc/.config/google-chrome/a", "/opt/cloudpc/agent/main.py", "/etc/passwd", "/home/pc/.config/tool/logs/a"):
+        for path in ("/home/pc/.cache/x", "/home/pc/.config/google-chrome/a", "/opt/cloudpc/agent/main.py", "/etc/passwd", "/home/pc/.config/tool/logs/a", "/home/pc/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml"):
             self.assertFalse(twin.wanted(path), path)
         for path in ("/home/pc/Desktop/a.txt", "/home/pc/.config/tool/settings.json", "/usr/local/bin/x"):
             self.assertTrue(twin.wanted(path), path)

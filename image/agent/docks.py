@@ -1,4 +1,4 @@
-# Gives every extra screen of a person its own dock and wallpaper.
+# Gives every extra screen of a person its own dock.
 import asyncio
 import os
 import re
@@ -7,7 +7,6 @@ import looks
 
 CONFIG = "/home/pc/.config/xfce4"
 SAVED = f"{CONFIG}/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
-WALLPAPER = "/opt/cloudpc/wallpaper.png"
 
 
 def forget():
@@ -72,28 +71,30 @@ def copy_looks(monitors):
             own_file(f"{CONFIG}/panel/whiskermenu-{10 * monitor + 2}.rc", menu)
 
 
-async def arrange(screen, monitors):
+def helper(screen):
     bus = read(f"{screen.env()['XDG_RUNTIME_DIR']}/bus").strip()
-    if not bus:
-        return
-    await asyncio.to_thread(copy_looks, monitors)
 
     async def run(*command):
         process = await asyncio.create_subprocess_exec(
             *command, env={**screen.env(), "DBUS_SESSION_BUS_ADDRESS": bus}, user=1000, group=1000, extra_groups=[],
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )
-        await process.wait()
+        return (await process.communicate())[0].decode(errors="replace").strip()
+
+    return run if bus else None
+
+
+async def arrange(screen, monitors):
+    run = helper(screen)
+    if not run:
+        return
+    await asyncio.to_thread(copy_looks, monitors)
 
     def change(channel, path, kind, *values):
         several = ["-a"] if path.endswith(("plugin-ids", "/panels")) else []
         return run("xfconf-query", "-c", channel, "-p", path, "-n", *several, *(part for value in values for part in ("-t", kind, "-s", value)))
 
     for monitor in range(1, monitors):
-        await asyncio.gather(
-            *(change("xfce4-panel", *setting) for setting in settings(monitor)),
-            change("xfce4-desktop", f"/backdrop/screen0/monitorVNC-{monitor}/workspace0/last-image", "string", WALLPAPER),
-            change("xfce4-desktop", f"/backdrop/screen0/monitorVNC-{monitor}/workspace0/image-style", "int", "5"),
-        )
+        await asyncio.gather(*(change("xfce4-panel", *setting) for setting in settings(monitor)))
     await change("xfce4-panel", "/panels", "int", *(str(number) for number in range(1, 2 * monitors + 1)))
     await run("xfce4-panel", "--restart")
