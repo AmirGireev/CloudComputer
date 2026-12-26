@@ -1,0 +1,7 @@
+[user]
+pinned=firefox-esr;thunar;xfce4-terminal;com.microsoft.VSCode;ai.storyteller.wordcraft;ai.storyteller.gridcraft;ai.storyteller.deckcraft;ai.storyteller.pdfcraft;
+indicatorStyle=0
+indicatorColor=rgb(194,69,107)
+inactiveColor=rgb(150,130,140)
+indicatorColorFromTheme=false
+showWindowCount=false

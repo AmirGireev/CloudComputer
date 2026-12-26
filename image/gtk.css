@@ -1,0 +1,13 @@
+/* Gives programs, the top bar, the dock and the menu one look. */
+@import url("file:///usr/share/themes/Orchis-Light/gtk-3.0/gtk.css");
+@define-color theme_selected_bg_color #c2456b;
+XfdesktopIconView.view.label { background: transparent; color: #fff; text-shadow: 0 1px 3px #000; }
+window menubar { background: #f3f1f2; }
+.thunar .sidebar .view:not(:selected) { background: #f3f1f2; }
+.view:selected, .thunar .sidebar .view:selected { background-color: #c2456b; color: #fff; border-radius: 6px; }
+#XfcePanelWindow, #XfcePanelWindowWrapper { background: #ece2e6; border: none; box-shadow: none; color: #2b2529; }
+entry:focus { border-color: #c2456b; box-shadow: none; }
+#XfcePanelWindow button { border-radius: 10px; }
+tooltip, tooltip.background, tooltip decoration { border-radius: 0; box-shadow: none; }
+#clock-button { padding: 0 12px; }
+#whiskermenu-window, #whiskermenu-window > * { background-color: #fcfbfc; border: none; border-radius: 0; box-shadow: none; }

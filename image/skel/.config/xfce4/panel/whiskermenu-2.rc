@@ -1,0 +1,14 @@
+button-icon=/opt/cloudpc/menu.svg
+show-button-title=false
+show-button-icon=true
+launcher-icon-size=3
+view-mode=0
+menu-width=520
+menu-height=460
+menu-opacity=100
+command-settings=xfce4-settings-manager
+show-command-settings=true
+show-command-lockscreen=false
+show-command-logout=false
+show-command-profile=false
+favorites=firefox-esr.desktop,thunar.desktop,xfce4-terminal.desktop,com.microsoft.VSCode.desktop,org.xfce.mousepad.desktop,galculator.desktop,xfce4-screenshooter.desktop,org.xfce.ristretto.desktop
