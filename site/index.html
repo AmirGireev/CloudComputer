@@ -1,0 +1,104 @@
+<!-- Explains Cloud-PC to anyone and offers the download. -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cloud-PC: one computer, everyone inside</title>
+  <meta name="description" content="Write code together on one computer that your team opens with a link. Everyone gets their own screen, or you share one. Free for Windows.">
+  <meta name="theme-color" content="#51356f">
+  <meta property="og:title" content="Cloud-PC: one computer, everyone inside">
+  <meta property="og:description" content="Write code together on one computer that your team opens with a link.">
+  <link rel="icon" href="icon.svg">
+  <link rel="preload" href="inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="sky">
+    <p class="brand"><img src="icon.svg" alt="" width="40" height="40">Cloud-PC</p>
+    <div class="pitch">
+      <h1>One computer, everyone inside</h1>
+      <p>Write code together on one computer that your team opens with a link. Everyone gets their own screen, or you work on the same one.</p>
+      <div class="get">
+        <a class="download" href="https://github.com/AmirGireev/CloudComputer/releases/latest/download/Cloud-PC-Setup.exe">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/></svg>
+          Download for Windows
+        </a>
+        <span class="pointer lena" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M2 2l6 16 2.5-6.500L17 9z"/></svg><b>Lena</b></span>
+        <span class="pointer tom" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M2 2l6 16 2.5-6.500L17 9z"/></svg><b>Tom</b></span>
+      </div>
+      <p class="fine">Free. For Windows 10 and 11. Your team installs nothing.</p>
+    </div>
+    <img class="shot" src="together.jpg" width="1280" height="800" alt="A shared computer with the code of a web shop in VS Code and the finished page next to it. The pointers of Lena and Tom are on the same screen.">
+  </header>
+
+  <main>
+    <section class="uses">
+      <h2>What people do with it</h2>
+      <dl>
+        <div><dt>Write code as a pair</dt><dd>Open the project on one screen. Both of you point and type with your own mouse and keyboard, so nobody has to describe which line they mean.</dd></div>
+        <div><dt>Bring in a new developer</dt><dd>The project, the tools and the right versions are already there. They open the link and start, and you join their screen when they have a question.</dd></div>
+        <div><dt>Try a risky change</dt><dd>Swap a library or rebuild half the project in a copy of the whole computer. Bring it back when it works, or delete it when it doesn't.</dd></div>
+        <div><dt>Run a workshop or a course</dt><dd>Up to eight people get the same setup, each on their own screen. You see who is stuck and help right there.</dd></div>
+        <div><dt>Write the documents too</dt><dd>Documents, spreadsheets, slides and PDF files open in the same computer, next to the code.</dd></div>
+        <div><dt>Check in from your phone</dt><dd>Open the same link on the way to a meeting. Everything is where you left it.</dd></div>
+      </dl>
+      <img class="phone" src="phone.jpg" width="375" height="812" loading="lazy" alt="The same computer opened on a phone.">
+    </section>
+
+    <section class="steps">
+      <h2>Three steps to start</h2>
+      <ol>
+        <li><h3>Install Cloud-PC</h3><p>Open the downloaded file. Cloud-PC needs the free program Docker Desktop and shows you how to get it if it is missing. The first setup downloads about 1.5 GB and takes 10 to 30 minutes.</p></li>
+        <li><h3>Create a PC</h3><p>Give it a name. A few seconds later you see its desktop, with VS Code, Node.js, Python, Git, a browser and office programs ready to use.</p></li>
+        <li><h3>Send the link</h3><p>Choose who can reach it: only your home Wi-Fi, or anyone who has the link. Your team opens it in the browser.</p></li>
+      </ol>
+    </section>
+
+    <section class="copy">
+      <div>
+        <h2>Try things in a copy</h2>
+        <p>Want to change a lot without breaking anything? Make a copy of the whole computer. The others carry on as usual while you try things out.</p>
+        <p>If you like the result, bring your changes back. Cloud-PC shows what is different and asks when two people changed the same thing. If you don't like it, delete the copy.</p>
+      </div>
+      <svg class="road" viewBox="0 0 560 250" role="img" aria-label="A path splits into a copy and joins the shared computer again.">
+        <path class="main-road" d="M20 180H540"/>
+        <path class="side-road" d="M110 180C170 180 160 70 230 70H330C400 70 390 180 450 180"/>
+        <circle cx="110" cy="180" r="11"/><circle cx="450" cy="180" r="11"/>
+        <text x="280" y="50" text-anchor="middle">Your copy</text>
+        <text x="280" y="216" text-anchor="middle">The shared computer</text>
+      </svg>
+    </section>
+
+    <section class="inside">
+      <h2>Ready for work</h2>
+      <dl>
+        <div><dt>Already installed</dt><dd>VS Code, Node.js, Python, Git, Firefox, WordCraft, GridCraft, DeckCraft and PdfCraft.</dd></div>
+        <div><dt>One click away</dt><dd>Java, C and C++, Go, Rust, PHP, Chrome, PhotoCraft, LibreOffice and VLC.</dd></div>
+        <div><dt>A second monitor</dt><dd>Add a screen and drag windows from one to the other.</dd></div>
+        <div><dt>An AI that works along</dt><dd>Give Claude, ChatGPT or Gemini a task and watch it on its own screen. You use your own key, set a limit and can stop it at any time.</dd></div>
+      </dl>
+    </section>
+
+    <section class="questions">
+      <h2>Good to know</h2>
+      <details><summary>Does it cost anything?</summary><p>Cloud-PC is free, with no account and no subscription. It runs on Docker Desktop, which is free for private use, education and small companies. Companies with 250 or more employees or at least $10 million in yearly revenue, and government offices, need a paid Docker plan.</p></details>
+      <details><summary>Can the others see my own files?</summary><p>No. They only see what is inside the shared computer. Your own files, programs and home network stay out of reach. Still, invite only people you trust: everyone with the link can change and delete things in the shared computer.</p></details>
+      <details><summary>Does my computer have to stay on?</summary><p>Yes, but you don't have to be there. Allow your team to turn the shared computer on, and they can work while yours is running. If someone else should host it from now on, hand it over with a link, with all files and programs.</p></details>
+      <details><summary>Can I run Windows programs in it?</summary><p>No. The shared computer runs Linux, which looks a little different. Most tools for programming exist for it as well, and you can add many of them with one click.</p></details>
+      <details><summary>Windows warns me about the file. Why?</summary><p>Windows warns about every program from a developer without a paid certificate, and Cloud-PC has none yet. Only continue if you downloaded it with the button on this page.</p></details>
+      <details><summary>What does my computer need?</summary><p>Windows 10 or 11, at least 8 GB of memory and about 15 GB of free space. Everyone who opens VS Code needs about 1 GB, so 16 GB or more is better for a team.</p></details>
+      <details><summary>What does the AI cost?</summary><p>Nothing, as long as you don't use it. If you do, you enter your own key from Anthropic, OpenAI or Google, and that company charges you for it. Cloud-PC shows about how much you have used and stops at your limit.</p></details>
+    </section>
+  </main>
+
+  <footer class="dusk">
+    <h2>Make your own</h2>
+    <a class="download" href="https://github.com/AmirGireev/CloudComputer/releases/latest/download/Cloud-PC-Setup.exe">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/></svg>
+      Download for Windows
+    </a>
+    <p><a href="https://github.com/AmirGireev/CloudComputer">Source code on GitHub</a></p>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,81 @@
+/* Sets the look of the website: the dusk sky of the Cloud-PC desktop on top, quiet paper below. */
+@font-face { font-family: Inter; src: url("inter.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+:root {
+  --paper: #f6f2f4; --ink: #2a1f29; --muted: #655561; --line: #d9cdd4; --action: #a62f5a; --plum: #211233; --sun: #ffe2b0; --path: #e39a5f; --lena: #1c8a55; --tom: #1f6fd1;
+  --edge: clamp(1.25rem, 6vw, 5rem);
+  font: 400 1.125rem/1.6 Inter, system-ui, sans-serif; color: var(--ink); background: var(--paper);
+}
+* { box-sizing: border-box; }
+body, h1, h2, h3, p, dl, dd, ol { margin: 0; padding: 0; }
+h1, h2, h3 { line-height: 1.08; letter-spacing: -.025em; text-wrap: balance; }
+h2 { font-size: clamp(1.9rem, 4vw, 2.9rem); font-weight: 750; }
+h3, dt, summary { font-size: 1.25rem; font-weight: 650; letter-spacing: -.01em; }
+a { color: inherit; }
+img { display: block; max-width: 100%; height: auto; }
+:focus-visible { outline: 3px solid var(--sun); outline-offset: 4px; border-radius: 6px; }
+main :focus-visible { outline-color: var(--action); }
+
+.sky { position: relative; padding: 1.5rem max(var(--edge), (100% - 72rem) / 2 + var(--edge)) 0; overflow: hidden; color: #fff; background: url("hills.svg") center bottom / cover, #51356f; }
+.brand { display: flex; align-items: center; gap: .7rem; font-weight: 700; }
+.pitch { max-width: 44rem; padding: clamp(3rem, 9vh, 6rem) 0 clamp(2.5rem, 6vh, 4rem); }
+.pitch h1 { font-size: clamp(2.8rem, 8vw, 5.6rem); font-weight: 800; letter-spacing: -.045em; line-height: .98; }
+.pitch > p:not(.fine) { max-width: 34rem; margin-top: 1.4rem; font-size: clamp(1.15rem, 2vw, 1.35rem); line-height: 1.45; text-wrap: balance; }
+.get { position: relative; width: max-content; max-width: 100%; margin-top: 2.2rem; }
+.download { display: inline-flex; align-items: center; gap: .8rem; padding: 1.15rem 2rem; border-radius: 14px; background: var(--sun); color: var(--plum); font-size: clamp(1.15rem, 2.4vw, 1.45rem); font-weight: 700; text-decoration: none; }
+.download:hover { background: #fff; }
+.download svg { width: 1.3em; height: 1.3em; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.fine { margin-top: 1.1rem; }
+.pointer { position: absolute; display: block; pointer-events: none; animation: arrive 1.6s cubic-bezier(.2, .7, .2, 1) backwards; }
+.pointer svg { display: block; width: 1.6rem; height: 1.6rem; fill: var(--who); stroke: #fff; stroke-width: 1.5; stroke-linejoin: round; }
+.pointer b { display: block; margin: -.35rem 0 0 1.1rem; padding: .1rem .5rem; border-radius: 6px; background: var(--who); color: #fff; font-size: .9rem; font-weight: 650; line-height: 1.5; }
+.lena { --who: var(--lena); --from: 18rem -9rem; right: -4rem; bottom: -.7rem; animation-delay: .5s; }
+.tom { --who: var(--tom); --from: 26rem 7rem; right: -11rem; top: -1.6rem; animation-delay: .9s; }
+@keyframes arrive { from { translate: var(--from); opacity: 0; } 30% { opacity: 1; } }
+.shot { width: min(72rem, 100%); margin: 0 auto; border-radius: 16px 16px 0 0; box-shadow: 0 -10px 70px rgb(33 18 51 / .55); }
+
+main { display: grid; gap: clamp(5rem, 11vw, 9rem); padding-top: clamp(4.5rem, 9vw, 8rem); }
+.uses, .steps, .inside, .questions { width: min(72rem, 100%); margin: 0 auto; padding: 0 var(--edge); }
+.uses { display: grid; grid-template-columns: 1fr minmax(12rem, 18rem); column-gap: clamp(2rem, 8vw, 7rem); align-items: start; }
+.uses h2 { max-width: 12ch; }
+.uses dl { grid-column: 1; margin-top: 2.6rem; }
+.uses dl div { padding: 1.3rem 0; border-top: 1px solid var(--line); }
+.uses dd, .inside dd, .steps p, details p { max-width: 38rem; margin-top: .4rem; color: var(--muted); }
+.phone { grid-column: 2; grid-row: 1 / 3; justify-self: end; align-self: center; border: 9px solid var(--plum); border-radius: 38px; }
+
+.steps ol { display: grid; grid-template-columns: repeat(3, 1fr); gap: clamp(1.5rem, 4vw, 3.5rem); margin-top: 2.6rem; list-style: none; counter-reset: step; }
+.steps li { counter-increment: step; }
+.steps li::before { content: counter(step); display: block; margin-bottom: .6rem; color: var(--action); font-size: 3.4rem; font-weight: 800; letter-spacing: -.05em; line-height: 1; }
+
+.copy { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: clamp(2rem, 6vw, 5rem); padding: clamp(4rem, 8vw, 7rem) max(var(--edge), (100% - 72rem) / 2 + var(--edge)); background: var(--plum); color: #f4eaf0; }
+.copy p { max-width: 34rem; margin-top: 1.2rem; color: #d3c3d0; }
+.road { width: 100%; height: auto; }
+.road path { fill: none; stroke-width: 9; stroke-linecap: round; }
+.main-road { stroke: var(--path); }
+.side-road { stroke: var(--sun); }
+.road circle { fill: var(--plum); stroke: var(--sun); stroke-width: 6; }
+.road text { fill: #f4eaf0; font-size: 21px; font-weight: 600; }
+
+.inside dl { display: grid; grid-template-columns: 1fr 1fr; gap: 2.2rem clamp(2rem, 6vw, 5rem); margin-top: 2.6rem; }
+
+.questions h2 { margin-bottom: 2rem; }
+.questions details { max-width: 48rem; }
+details { border-top: 1px solid var(--line); }
+details:last-child { border-bottom: 1px solid var(--line); }
+summary { padding: 1.1rem 0; cursor: pointer; }
+details p { margin: 0; padding: 0 0 1.4rem 1.2rem; }
+
+.dusk { display: grid; justify-items: start; grid-template-rows: auto auto 1fr; gap: 1.8rem; min-height: 34rem; margin-top: clamp(5rem, 11vw, 9rem); padding: clamp(4rem, 9vw, 7rem) max(var(--edge), (100% - 72rem) / 2 + var(--edge)) 2rem; color: #fff; background: url("hills.svg") center bottom / cover, #51356f; }
+.dusk h2 { font-size: clamp(2.4rem, 6vw, 4.2rem); font-weight: 800; letter-spacing: -.04em; }
+.dusk p { align-self: end; }
+
+@media (max-width: 800px) {
+  .uses, .copy, .steps ol, .inside dl { grid-template-columns: 1fr; }
+  .phone { grid-column: 1; grid-row: auto; justify-self: center; width: min(16rem, 70%); margin-top: 2.5rem; }
+  .steps li { display: grid; grid-template-columns: 3.4rem 1fr; }
+  .steps li::before { grid-row: 1 / 3; }
+  .download { padding: 1.1rem 1.4rem; white-space: nowrap; }
+  .tom { display: none; }
+  .lena { right: .4rem; bottom: -2.5rem; }
+  .fine { margin-top: 2.9rem; }
+}
+@media (prefers-reduced-motion: reduce) { .pointer { animation: none; } }
