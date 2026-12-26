@@ -7,11 +7,17 @@ import sys
 
 import files
 import wire
+from hands import Hands
 from screen import HOME, RUN, UID, Screen
 
 TOKEN = os.environ["CLOUDPC_TOKEN"]
 NAME = os.environ["CLOUDPC_ID"]
 MAX_SCREENS = 8
+NO_QUESTIONS = """<?xml version="1.0" encoding="UTF-8"?>
+<channel name="displays" version="1.0">
+  <property name="Notify" type="int" value="0"/>
+</channel>
+"""
 
 
 class Agent:
@@ -45,7 +51,7 @@ class Agent:
             if self.writer is writer:
                 self.writer = None
                 for screen in self.screens.values():
-                    screen.stream([])
+                    screen.quiet()
             writer.close()
 
     async def answer(self, message, screen):
@@ -85,15 +91,20 @@ class Agent:
         if not screen:
             raise ValueError("this screen is not open")
         if op == "stream":
-            return screen.stream(m["codecs"], m.get("sound", False))
+            return screen.stream(m["codecs"], m.get("sound", False), m.get("second", False))
+        if op == "second":
+            return await screen.set_second((m["width"], m["height"]) if m["on"] else None)
         if op == "keyframe":
-            return screen.keyframe()
+            return screen.keyframe(m.get("second", False))
         if op == "shape":
             return screen.shape and screen.emit(wire.pack_json(screen.shape))
         if op == "paste":
             return await screen.paste(m["text"])
         if op == "thumb":
-            return await work(screen.thumbnail)
+            return await work(screen.thumbnail, m.get("width", 320))
+        if op in ("act", "run"):
+            hands = screen.hands.setdefault(m["who"], Hands(screen, m["who"]))
+            return await (hands.act(m["name"], m["input"]) if op == "act" else hands.run(m["command"]))
         if op == "close":
             del self.screens[screen.number]
             return await screen.stop()
@@ -135,6 +146,8 @@ async def main():
             shutil.rmtree(path) if os.path.isdir(path) and not os.path.islink(path) else os.remove(path)
     os.makedirs("/tmp/.X11-unix")
     os.chmod("/tmp/.X11-unix", 0o1777)
+    with open("/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/displays.xml", "w") as out:
+        out.write(NO_QUESTIONS)
     files.remember_packages(NAME)
     pulse = await asyncio.create_subprocess_exec(
         "pulseaudio", "--daemonize=no", "--exit-idle-time=-1", "--disallow-exit", "-n", "-L", f"module-native-protocol-unix auth-anonymous=1 socket={RUN}/sound",

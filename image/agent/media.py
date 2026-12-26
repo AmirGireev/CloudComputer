@@ -1,4 +1,6 @@
 # Turns one virtual screen into a video stream and its sound into an audio stream.
+import ctypes
+
 import gi
 
 gi.require_version("Gst", "1.0")
@@ -8,6 +10,15 @@ from gi.repository import Gst, GstVideo
 import wire
 
 Gst.init(None)
+
+
+@ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+def survive(*_):
+    print("a picture could not be taken", flush=True)
+    return 0
+
+
+ctypes.CDLL("libX11.so.6").XSetErrorHandler(survive)
 FPS = 30
 ENCODERS = {
     "h264": (
@@ -32,6 +43,9 @@ class Pipeline:
     def start(self):
         self.pipeline.set_state(Gst.State.PLAYING)
 
+    def pause(self):
+        self.pipeline.set_state(Gst.State.PAUSED)
+
     def stop(self):
         self.pipeline.set_state(Gst.State.NULL)
 
@@ -47,10 +61,11 @@ class Pipeline:
 
 
 class VideoStream(Pipeline):
-    def __init__(self, display, codec, on_packet, bitrate=8000):
+    def __init__(self, display, codec, on_packet, region, bitrate=8000):
+        left, top, width, height = region
         self.last, self.repeat = None, 3
         super().__init__(
-            f"ximagesrc display-name={display} use-damage=false show-pointer=false ! video/x-raw,framerate={FPS}/1"
+            f"ximagesrc display-name={display} use-damage=false show-pointer=false startx={left} starty={top} endx={left + width - 1} endy={top + height - 1} ! video/x-raw,framerate={FPS}/1"
             f" ! identity name=gate ! queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream"
             f" ! {ENCODERS[codec].format(bitrate=bitrate)} ! appsink name=out sync=false emit-signals=true max-buffers=8",
             on_packet,

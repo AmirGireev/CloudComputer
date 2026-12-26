@@ -30,12 +30,19 @@ interface Options {
   view: () => View;
   setView: (view: View) => void;
   leave: () => void;
+  cross: (e: MouseEvent) => Point | null;
+}
+
+interface Point {
+  x: number;
+  y: number;
+  second?: boolean;
 }
 
 export function attachInput(stage: HTMLElement, canvas: HTMLCanvasElement, options: Options) {
   let buttons = 0;
-  let queued: { x: number; y: number } | null = null;
-  let last = { x: 0, y: 0 };
+  let queued: Point | null = null;
+  let last: Point = { x: 0, y: 0 };
   const stop = new AbortController();
   const on = <K extends keyof HTMLElementEventMap>(target: HTMLElement, type: K, run: (e: HTMLElementEventMap[K]) => void, extra = {}) =>
     target.addEventListener(type, run, { signal: stop.signal, ...extra });
@@ -48,7 +55,8 @@ export function attachInput(stage: HTMLElement, canvas: HTMLCanvasElement, optio
       y: Math.max(0, Math.min(height - 1, Math.round(((clientY - box.top) / box.height) * height))),
     };
   };
-  const send = (at: { x: number; y: number }, mask: number) => {
+  const find = (e: PointerEvent) => (buttons && options.cross(e)) || place(e.clientX, e.clientY);
+  const send = (at: Point, mask: number) => {
     queued = null;
     last = at;
     live.send({ t: "pointer", ...at, buttons: mask });
@@ -71,13 +79,14 @@ export function attachInput(stage: HTMLElement, canvas: HTMLCanvasElement, optio
   on(canvas, "pointermove", (e) => {
     if (e.pointerType === "touch") return;
     if (!queued) requestAnimationFrame(flush);
-    queued = place(e.clientX, e.clientY);
+    queued = find(e);
   });
   const release = (e: PointerEvent) => {
     if (e.pointerType === "touch") return;
+    const at = find(e);
     buttons &= ~(MASK[e.button] ?? 0);
     if (e.type === "pointercancel") buttons = 0;
-    send(place(e.clientX, e.clientY), buttons);
+    send(at, buttons);
   };
   on(canvas, "pointerup", release);
   on(canvas, "pointercancel", release);

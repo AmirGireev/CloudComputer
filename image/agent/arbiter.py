@@ -14,8 +14,21 @@ class Arbiter:
         self.typist = self.mouse = self.dragging = None
         self.mouse_time = self.press_time = float("-inf")
         self.buttons, self.position = 0, None
+        self.lock = asyncio.Lock()
 
     async def pointer(self, who, x, y, buttons):
+        async with self.lock:
+            return await self._pointer(who, x, y, buttons)
+
+    async def key(self, who, sym, down):
+        async with self.lock:
+            await self._key(who, sym, down)
+
+    async def leave(self, who):
+        async with self.lock:
+            await self._leave(who)
+
+    async def _pointer(self, who, x, y, buttons):
         now = self.clock()
         if self.dragging not in (None, who):
             return False
@@ -35,7 +48,7 @@ class Arbiter:
         self.dragging = who if buttons else None
         return True
 
-    async def key(self, who, sym, down):
+    async def _key(self, who, sym, down):
         held = self.held.setdefault(who, [])
         if down:
             if self.typist != who:
@@ -48,12 +61,12 @@ class Arbiter:
             if self.typist == who:
                 await self.seat.key(sym, False)
 
-    async def leave(self, who):
+    async def _leave(self, who):
         if self.dragging == who:
             await self.seat.pointer(*self.position, 0)
             self.dragging, self.buttons = None, 0
         for sym in list(self.held.get(who, [])):
-            await self.key(who, sym, False)
+            await self._key(who, sym, False)
         self.held.pop(who, None)
         self.focus.pop(who, None)
         if self.typist == who:

@@ -6,12 +6,14 @@ import stat
 import subprocess
 import tempfile
 
+import programs
+
 HOME = "/home/pc"
 STATE = "/var/lib/cloudpc"
 SHARED = (HOME, "/usr/local", "/opt", "/srv")
 PRIVATE = re.compile(
     r"^/opt/cloudpc(/|$)|/applications/mimeinfo\.cache$|^/home/pc/\.(cache|mozilla|dbus|gvfs|ICEauthority|Xauthority|xsession-errors|bash_history|local/share/(Trash|gvfs-metadata|recently-used))|"
-    r"^/home/pc/\.config/(xfce4|pulse|dconf|Thunar|mozilla)(/|$)|/(__pycache__|node_modules/\.cache)(/|$)"
+    r"^/home/pc/\.config/(xfce4|pulse|dconf|Thunar|mozilla|Code|google-chrome)(/|$)|/(__pycache__|node_modules/\.cache)(/|$)"
 )
 TEXT_LIMIT = 4 * 1024 * 1024
 
@@ -253,12 +255,20 @@ def merge_apply(folder, branch, paths, choices, label):
     return {"counts": counts, "skipped": skipped}
 
 
+def prepared(name):
+    try:
+        return programs.prepare([name])
+    except (OSError, ValueError):
+        return []
+
+
 def install(packages, folder=None):
     wanted = [name for name in packages if re.fullmatch(r"[a-z0-9][a-z0-9+.:-]*", name)]
     wanted = [name for name in wanted if name not in installed()]
     if not wanted:
         return {"installed": [], "failed": []}
-    env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive", "LC_ALL": "C.UTF-8"}
+    env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive", "LC_ALL": "C.UTF-8", "PKGSYSTEM_ENABLE_FSYNC": "0"}
+    run("dpkg", "--configure", "-a", "--force-confold", env=env)
     archives = []
     if folder and os.path.isdir(folder):
         archives = [os.path.join(folder, f) for f in os.listdir(folder) if f.endswith(".deb") and f.split("_")[0] in wanted]
@@ -267,11 +277,13 @@ def install(packages, folder=None):
         run(*apt, "--no-download", *archives, env=env)
     missing = [name for name in wanted if name not in installed()]
     if missing:
+        ready = {name: prepared(name) for name in missing}
         run("apt-get", "update", "-qq", env=env)
-        if run(*apt, *missing, env=env).returncode:
-            for name in missing:
-                run(*apt, name, env=env)
+        if run(*apt, *(part for parts in ready.values() for part in parts), env=env).returncode:
+            for parts in ready.values():
+                run(*apt, *parts, env=env)
     now = installed()
+    programs.fit([name for name in wanted if name in now])
     return {"installed": [n for n in wanted if n in now], "failed": [n for n in wanted if n not in now]}
 
 

@@ -17,7 +17,7 @@ export class Player {
   private time = 0;
   private drawing = false;
   private latest: Blob | null = null;
-  private audio: { context: AudioContext; decoder: AudioDecoder; next: number } | null = null;
+  private audio: { context: AudioContext; gain: GainNode; decoder: AudioDecoder; next: number } | null = null;
   private readonly canvas: HTMLCanvasElement;
   private readonly onFirst: () => void;
   private readonly onTrouble: (giveUp: boolean) => void;
@@ -83,10 +83,18 @@ export class Player {
     if (this.frames++ === 0) this.onFirst();
   }
 
-  startSound() {
-    if (this.audio || typeof AudioDecoder === "undefined") return typeof AudioDecoder !== "undefined";
+  setVolume(volume: number) {
+    if (volume) this.startSound();
+    else this.stopSound();
+    this.audio?.gain.gain.setTargetAtTime((volume / 100) ** 2, this.audio.context.currentTime, 0.02);
+  }
+
+  private startSound() {
+    if (this.audio || typeof AudioDecoder === "undefined") return;
     const context = new AudioContext({ sampleRate: 48_000, latencyHint: "interactive" });
-    const audio = { context, next: 0, decoder: null as unknown as AudioDecoder };
+    const gain = context.createGain();
+    gain.connect(context.destination);
+    const audio = { context, gain, next: 0, decoder: null as unknown as AudioDecoder };
     audio.decoder = new AudioDecoder({
       output: (sound) => {
         const buffer = context.createBuffer(sound.numberOfChannels, sound.numberOfFrames, sound.sampleRate);
@@ -95,7 +103,7 @@ export class Player {
         if (audio.next < context.currentTime || audio.next > context.currentTime + 0.4) audio.next = context.currentTime + 0.06;
         const node = context.createBufferSource();
         node.buffer = buffer;
-        node.connect(context.destination);
+        node.connect(gain);
         node.start(audio.next);
         audio.next += buffer.duration;
       },
@@ -103,10 +111,9 @@ export class Player {
     });
     audio.decoder.configure({ codec: "opus", sampleRate: 48_000, numberOfChannels: 2 });
     this.audio = audio;
-    return true;
   }
 
-  stopSound() {
+  private stopSound() {
     if (this.audio && this.audio.decoder.state !== "closed") this.audio.decoder.close();
     void this.audio?.context.close();
     this.audio = null;

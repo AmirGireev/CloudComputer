@@ -5,23 +5,25 @@ import type { ToClient } from "../../shared/protocol.ts";
 import { attachInput, KEYS, press, symOf, type View } from "./input.ts";
 import { live, useLive } from "./live.ts";
 import { bestCodec, Player } from "./player.ts";
+import { dropped, type Item } from "./uploads.tsx";
+import { pairWindows } from "./windows.ts";
 
-export type Target = { pc: string; screen: number | null };
+export type Target = { pc: string; screen: number | null; second?: boolean };
 export const isPhone = () => matchMedia("(max-width: 760px), (max-height: 480px) and (pointer: coarse)").matches;
 
 interface Props {
   target: Target;
-  sound: boolean;
+  volume: number;
   typing: boolean;
   onTyping: (on: boolean) => void;
   onAt: (screen: number) => void;
   onLost: (reason: string) => void;
-  onFiles: (files: File[]) => void;
+  onFiles: (items: Item[]) => void;
 }
 
 const HOME: View = { zoom: 1, x: 0, y: 0 };
 
-export function Stage({ target, sound, typing, onTyping, onAt, onLost, onFiles }: Props) {
+export function Stage({ target, volume, typing, onTyping, onAt, onLost, onFiles }: Props) {
   const { state, connected } = useLive();
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -52,14 +54,14 @@ export function Stage({ target, sound, typing, onTyping, onAt, onLost, onFiles }
 
   const connect = useCallback(async () => {
     const codec = await bestCodec();
-    const { pc, screen } = current.current;
+    const { pc, screen, second } = current.current;
     setReady(false);
     setView(HOME);
     setPointers([]);
     player.current?.reset();
     live.send({ t: "codec", codec });
-    if (screen === null) live.send({ t: "enter", pc, ...wantedSize(), phone });
-    else live.send({ t: "view", pc, screen });
+    if (screen === null) live.send({ t: "enter", pc, ...wantedSize(), phone, second });
+    else live.send({ t: "view", pc, screen, second });
   }, [phone, setView, wantedSize]);
 
   useEffect(() => {
@@ -79,7 +81,7 @@ export function Stage({ target, sound, typing, onTyping, onAt, onLost, onFiles }
     return () => {
       live.onOpen = () => {};
     };
-  }, [target.pc, target.screen, connect]);
+  }, [target.pc, target.screen, target.second, connect]);
 
   useEffect(() => live.listen((m) => {
     if (m.t === "at" || m.t === "size") {
@@ -113,18 +115,24 @@ export function Stage({ target, sound, typing, onTyping, onAt, onLost, onFiles }
     };
   }, [shown, phone, wantedSize]);
 
-  useEffect(() => attachInput(stage.current!, canvas.current!, {
-    size: () => size.current,
-    view: () => viewRef.current,
-    setView,
-    leave: () => document.querySelector<HTMLElement>(".shelf button")?.focus(),
-  }), [setView]);
-
   useEffect(() => {
-    if (sound) player.current?.startSound();
-    else player.current?.stopSound();
-    live.send({ t: "sound", on: sound });
-  }, [sound, target.pc, target.screen]);
+    const pair = target.screen === null && !phone ? pairWindows(target.pc, target.second === true, canvas.current!, () => size.current) : null;
+    const detach = attachInput(stage.current!, canvas.current!, {
+      size: () => size.current,
+      view: () => viewRef.current,
+      setView,
+      leave: () => document.querySelector<HTMLElement>(".shelf button, .tab button")?.focus(),
+      cross: (e) => pair?.cross(e) ?? null,
+    });
+    return () => {
+      detach();
+      pair?.close();
+    };
+  }, [setView, phone, target.pc, target.screen, target.second]);
+
+  const loud = volume > 0;
+  useEffect(() => player.current?.setVolume(volume), [volume]);
+  useEffect(() => live.send({ t: "sound", on: loud }), [loud, target.pc, target.screen, target.second]);
 
   const pc = state?.pcs.find((p) => p.id === target.pc);
   const people = state?.people ?? [];
@@ -146,7 +154,7 @@ export function Stage({ target, sound, typing, onTyping, onAt, onLost, onFiles }
       onDrop={(e) => {
         e.preventDefault();
         setDropping(false);
-        if (e.dataTransfer.files.length) onFiles([...e.dataTransfer.files]);
+        void dropped(e.dataTransfer).then(onFiles);
       }}
     >
       <div className="picture" style={{ width: fit.width, height: fit.height, transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}>
@@ -162,7 +170,7 @@ export function Stage({ target, sound, typing, onTyping, onAt, onLost, onFiles }
         })}
       </div>
       {waiting && <div className="veil" role="status"><span className="working" />{waiting}</div>}
-      {dropping && <div className="veil">Drop files to put them on the PC's desktop</div>}
+      {dropping && <div className="veil">Drop files or folders to put them on the PC's desktop</div>}
     </div>
     {typing && <PhoneKeys onClose={() => onTyping(false)} />}
   </>);

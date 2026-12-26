@@ -30,8 +30,14 @@ class RfbInput:
     def key(self, sym, down):
         self.writer.write(struct.pack(">BBxxI", 4, int(down), sym))
 
-    def resize(self, width, height):
-        self.writer.write(struct.pack(">BxHHBxIHHHHI", 251, width, height, 1, 0, 0, 0, width, height, 0))
+    def resize(self, monitors):
+        width, height = sum(w for w, _ in monitors), max(h for _, h in monitors)
+        self.writer.write(struct.pack(">BxHHBx", 251, width, height, len(monitors)))
+        left = 0
+        for number, (w, h) in enumerate(monitors):
+            self.writer.write(struct.pack(">IHHHHI", number, left, 0, w, h, 0))
+            left += w
+        return width, height
 
     async def settle(self):
         if not self.can_fence.is_set():
