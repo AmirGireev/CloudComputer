@@ -20,13 +20,15 @@ export class Player {
   private audio: { context: AudioContext; gain: GainNode; decoder: AudioDecoder; next: number } | null = null;
   private readonly canvas: HTMLCanvasElement;
   private readonly onFirst: () => void;
+  private readonly onSize: (width: number, height: number) => void;
   private readonly onTrouble: (giveUp: boolean) => void;
 
-  constructor(canvas: HTMLCanvasElement, onFirst: () => void, onTrouble: (giveUp: boolean) => void) {
+  constructor(canvas: HTMLCanvasElement, onFirst: () => void, onTrouble: (giveUp: boolean) => void, onSize: (width: number, height: number) => void) {
     this.canvas = canvas;
     this.context = canvas.getContext("2d", { alpha: false, desynchronized: true })!;
     this.onFirst = onFirst;
     this.onTrouble = onTrouble;
+    this.onSize = onSize;
   }
 
   push(packet: ArrayBuffer) {
@@ -78,6 +80,7 @@ export class Player {
     if (this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;
       this.canvas.height = height;
+      this.onSize(width, height);
     }
     this.context.drawImage(source, 0, 0);
     if (this.frames++ === 0) this.onFirst();

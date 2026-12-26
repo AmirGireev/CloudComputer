@@ -33,8 +33,8 @@ const some = (one: string, many: string) => (n: number) => `${n} ${n === 1 ? one
 
 export function PcSettings({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   const { state } = useLive();
-  const root = state!.pcs.find((p) => p.id === pc.root) ?? pc, most = state!.settings?.most;
-  const guests = state!.people.filter((p) => !p.host && !p.id.startsWith("ai-") && p.uses.includes(root.id));
+  const root = state!.pcs.find((p) => p.id === pc.root) ?? pc, most = state!.settings?.most, card = state!.settings?.card;
+  const guests = state!.people.filter((p) => !p.host && !/^(ai|pc)-/.test(p.id) && p.uses.includes(root.id));
   const [draft, setDraft] = useState<Rules>(root.rules);
   const [starts, setStarts] = useState(() => guests.filter((p) => p.starts.includes(root.id)).map((p) => p.id));
   const [leaving, setLeaving] = useState("");
@@ -52,6 +52,14 @@ export function PcSettings({ pc, onClose }: { pc: Pc; onClose: () => void }) {
         <Slider title="Screens for each person" value={draft.screens} low={1} high={4} unit={some("screen", "screens")} onChange={set("screens")} />
         <Slider title="Memory" about={most?.memoryGb ? `Docker has ${most.memoryGb} GB on this computer for all PCs together. Everyone who opens VS Code needs about 1 GB.` : undefined} value={draft.memoryGb} low={2} high={most?.memoryGb || 16} unit={(n) => `${n} GB`} onChange={set("memoryGb")} />
         <Slider title="Processor" about={most?.cpus ? `This computer has ${most.cpus} cores.` : undefined} value={draft.cpus} low={1} high={most?.cpus || 16} unit={some("core", "cores")} onChange={set("cpus")} />
+        {card?.name && (
+          <fieldset>
+            <legend>Graphics card</legend>
+            <Switch on={draft.card} onChange={set("card")} about={`Games and web pages with 3D run much smoother. This computer has an ${card.name}.`}>Use graphics card</Switch>
+            {card.picture && <Switch on={draft.cardPicture} onChange={set("cardPicture")} about="Takes work off the processor, so more screens stay smooth. Needs about 100 MB more memory.">Send the picture with the graphics card</Switch>}
+            <p className="quiet">Takes effect the next time the PC is turned on. The first time takes a few minutes if there is a lot on it.</p>
+          </fieldset>
+        )}
         <fieldset>
           <legend>What guests may do</legend>
           <Switch on={draft.copy} onChange={set("copy")}>Make copies and bring them back</Switch>

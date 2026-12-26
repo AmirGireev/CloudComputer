@@ -21,7 +21,8 @@
     "installer": "npm run build:app --silent && electron-builder --win"
   },
   "dependencies": {
-    "hyperdht": "^6.37.0"
+    "hyperdht": "^6.37.0",
+    "koffi": "^3.5.1"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
@@ -53,6 +54,8 @@
     },
     "files": [
       "app/build/**",
+      "app/preload.cjs",
+      "!node_modules/koffi/{src,vendor,doc}/**",
       "package.json",
       "!**/prebuilds/*/**",
       "**/prebuilds/win32-x64/**",

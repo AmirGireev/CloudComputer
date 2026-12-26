@@ -3,8 +3,9 @@ import { ArrowLeft, Bot, ChevronDown, ChevronUp, FolderOpen, GitBranch, GitMerge
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { AskAi, StopAi } from "./ai.tsx";
 import { History } from "./history.tsx";
-import { live, useLive } from "./live.ts";
+import { live, useLive, type State } from "./live.ts";
 import { Merge } from "./merge.tsx";
+import { OwnPc } from "./ownpc.tsx";
 import { Files, Invite, NewBranch } from "./panels.tsx";
 import { Programs } from "./programs.tsx";
 import { Panel, Scene } from "./parts.tsx";
@@ -13,11 +14,23 @@ import { FloatWindow, openWindow, Screens, useFloats, type Pulled } from "./scre
 import { isPhone, Stage, type Target } from "./stage.tsx";
 import { useUploads, type Item } from "./uploads.tsx";
 
-type Open = "" | "invite" | "files" | "programs" | "branch" | "merge" | "history" | "screens" | "more" | "ai" | "rules";
+type Open = "" | "invite" | "files" | "programs" | "branch" | "merge" | "history" | "screens" | "more" | "ai" | "rules" | "ownpc";
 
-export function Workspace({ id, go }: { id: string; go: (path: string) => void }) {
+// Guests without a screen of their own look at the screen of the host first.
+function firstScreen(state: State | null, id: string): Target {
+  const me = state?.people.find((p) => p.id === state.me), screens = state?.pcs.find((p) => p.id === id)?.screens ?? [];
+  const host = screens.find((s) => state!.people.find((p) => p.id === s.person)?.host);
+  return { pc: id, screen: me && !me.host && host && !screens.some((s) => s.person === me.id) ? host.screen : null };
+}
+
+export function Workspace(props: { id: string; go: (path: string) => void }) {
   const { state } = useLive();
-  const [target, setTarget] = useState<Target>({ pc: id, screen: null });
+  return state ? <Inside {...props} /> : <main className="home"><p className="quiet">Connecting to the host</p></main>;
+}
+
+function Inside({ id, go }: { id: string; go: (path: string) => void }) {
+  const { state } = useLive();
+  const [target, setTarget] = useState<Target>(() => firstScreen(live.state, id));
   const [at, setAt] = useState<{ screen: number; part: number } | null>(null);
   const { floats, add, change, raise } = useFloats();
   const [open, setOpen] = useState<Open>("");
@@ -42,7 +55,7 @@ export function Workspace({ id, go }: { id: string; go: (path: string) => void }
     };
   }, [phone]);
   useEffect(() => {
-    setTarget({ pc: id, screen: null });
+    if (shown.current.target.pc !== id) setTarget(firstScreen(live.state, id));
     setLost("");
   }, [id]);
   useEffect(() => {
@@ -90,6 +103,7 @@ export function Workspace({ id, go }: { id: string; go: (path: string) => void }
     setFolded(!folded);
   };
 
+  const ownPc = screen?.own, watching = ownPc ? !ownPc.allowed.includes(me.id) : part?.watchOnly === true;
   const several = (screen?.parts.length ?? 0) > 1 ? ` ${screen!.parts.findIndex((p) => p.part === at?.part) + 1}` : "";
   const toWindow = (pulled: Pulled, place?: { screenX: number; screenY: number }) => {
     if (!openWindow(pulled, place)) return;
@@ -101,7 +115,7 @@ export function Workspace({ id, go }: { id: string; go: (path: string) => void }
     const mine = state.pcs.find((p) => p.id === there)?.screens.find((s) => s.screen === number)?.person === me.id;
     visit({ pc: there, screen: mine ? null : number, part });
   };
-  const screens = <Screens family={family} people={state.people} me={me} phone={phone} current={{ pc: pc.id, screen: at?.screen ?? null, part: at?.part ?? null }} visit={visit} onAdd={() => setTarget({ pc: pc.id, screen: null, part: "new", ask: Date.now() })} onPull={add} onWindow={toWindow} />;
+  const screens = <Screens family={family} people={state.people} me={me} phone={phone} current={{ pc: pc.id, screen: at?.screen ?? null, part: at?.part ?? null }} visit={visit} onAdd={() => setTarget({ pc: pc.id, screen: null, part: "new", ask: Date.now() })} onOwnPc={() => setOpen("ownpc")} onPull={add} onWindow={toWindow} />;
   const lock = own && screen && (
     <label className="switch"><input type="checkbox" checked={part?.watchOnly === true} onChange={(e) => live.send({ t: "watchOnly", on: e.target.checked })} />Others can only watch</label>
   );
@@ -126,14 +140,14 @@ export function Workspace({ id, go }: { id: string; go: (path: string) => void }
         <div className="tab">
           <div className="side">
             <button type="button" className="icon" aria-label="All PCs" title="All PCs" onClick={() => go("/")}><ArrowLeft /></button>
-            {screen && (own || !part?.watchOnly) && <button type="button" className="icon" aria-label="Programs and search" title="Programs and search" onClick={() => (live.send({ t: "menu" }), document.querySelector<HTMLElement>(".frame .stage")?.focus())}><LayoutGrid /></button>}
+            {screen && !ownPc && (own || !part?.watchOnly) && <button type="button" className="icon" aria-label="Programs and search" title="Programs and search" onClick={() => (live.send({ t: "menu" }), document.querySelector<HTMLElement>(".frame .stage")?.focus())}><LayoutGrid /></button>}
           </div>
-          <p className="middle"><strong>{pc.name}</strong><span>{own ? "Your screen" : `${owner?.name ?? "Someone"}'s screen`}{several}{part?.watchOnly && !own ? ", watching only" : ""}</span></p>
+          <p className="middle"><strong>{pc.name}</strong><span>{own ? "Your screen" : ownPc ? `${owner?.name ?? "Own PC"}: ${ownPc.title}` : `${owner?.name ?? "Someone"}'s screen`}{several}{watching && !own ? ", watching only" : ""}</span></p>
           <div className="side end">
           {pc.note && <span className="note" role="status"><span className="working" />{pc.note}</span>}
           {state.helper?.status === "working" && <StopAi helper={state.helper} />}
           {!phone && lock}
-          {!own && <button type="button" className="small" onClick={() => visit({ pc: pc.id, screen: null })}>Back to my screen</button>}
+          {!own && <button type="button" className="small" onClick={() => visit({ pc: pc.id, screen: null })}>{pc.screens.some((s) => s.person === me.id) ? "Back to my screen" : "Add my own screen"}</button>}
           </div>
         </div>
         {lost ? (
@@ -167,11 +181,12 @@ export function Workspace({ id, go }: { id: string; go: (path: string) => void }
       {open === "screens" && <Panel title="Screens" onClose={close}>{screens}{lock}</Panel>}
       {open === "more" && <Panel title="More" onClose={close}><div className="tool-list">{tools}</div></Panel>}
       {open === "invite" && <Invite pc={pc} onClose={close} />}
-      {open === "ai" && <AskAi pc={pc} helper={state.helper} onClose={close} onWatch={(number) => visit({ pc: pc.id, screen: number })} />}
+      {open === "ai" && <AskAi pc={pc} helper={state.helper} onClose={close} onWatch={(number) => visit({ pc: pc.id, screen: number })} part={own ? at?.part ?? null : pc.screens.find((s) => s.person === me.id)?.parts[0]?.part ?? null} />}
       {open === "files" && <Files pc={pc} onClose={close} />}
       {open === "programs" && <Programs pc={pc} onClose={close} />}
       {open === "branch" && <NewBranch pc={pc} onClose={close} onDone={(next) => visit({ pc: next, screen: null })} />}
       {open === "merge" && family.length > 1 && <Merge pc={pc} family={family} onClose={close} onDone={(into) => visit({ pc: into.id, screen: null })} />}
+      {open === "ownpc" && <OwnPc pc={pc} onClose={close} />}
       {open === "history" && <History pc={pc} onClose={close} />}
     </div>
   );

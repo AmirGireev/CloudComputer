@@ -1,17 +1,20 @@
 // Shows Cloud-PC in its own window and keeps it running from the symbol next to the clock.
 import { join } from "node:path";
-import { app, BrowserWindow, dialog, Menu, Notification, screen, session, shell, Tray, utilityProcess, type UtilityProcess } from "electron";
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, Notification, screen, session, shell, Tray, utilityProcess, type DesktopCapturerSource, type UtilityProcess } from "electron";
+import { aim, steer } from "./steer.ts";
 
 type FromHost = { t: "ready"; link: string } | { t: "failed"; text: string } | { t: "status"; running: number; shared: boolean; autostart: boolean } | { t: "done" };
 
-const ALLOWED = ["clipboard-read", "clipboard-sanitized-write", "fullscreen", "keyboardLock", "pointerLock"];
+const ALLOWED = ["clipboard-read", "clipboard-sanitized-write", "fullscreen", "keyboardLock", "pointerLock", "display-capture"];
+const own = (url: string) => /^http:\/\/localhost:\d+\//.test(url);
 const root = app.isPackaged ? process.resourcesPath : join(import.meta.dirname, "../..");
 const picture = (name: string) => join(import.meta.dirname, name);
 
 let host: UtilityProcess | null = null;
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
-let link = "", running = 0, shared = false, quitting = false, told = false;
+let offered: DesktopCapturerSource[] = [], chosen: DesktopCapturerSource | null = null;
+let link = "", running = 0, shared = false, showing = false, quitting = false, told = false;
 
 app.setName("Cloud-PC");
 app.setPath("userData", process.env.CLOUDPC_APP_DATA ?? join(app.getPath("appData"), "Cloud-PC"));
@@ -51,8 +54,7 @@ function openWindow() {
     return win.focus();
   }
   if (!link) return;
-  win = new BrowserWindow({ width: 1360, height: 860, minWidth: 420, minHeight: 480, show: false, title: "Cloud-PC", icon: picture("icon.png"), backgroundColor: "#51356f" });
-  const own = (url: string) => /^http:\/\/localhost:\d+\//.test(url);
+  win = new BrowserWindow({ width: 1360, height: 860, minWidth: 420, minHeight: 480, show: false, title: "Cloud-PC", icon: picture("icon.png"), backgroundColor: "#51356f", webPreferences: { preload: picture("../preload.cjs"), backgroundThrottling: false } });
   win.once("ready-to-show", () => win?.show());
   win.webContents.setWindowOpenHandler(({ url, features }) => {
     if (own(url) && new URL(url).pathname.startsWith("/screen/")) {
@@ -81,12 +83,44 @@ function openWindow() {
   void win.loadURL(link);
 }
 
+function answerPage() {
+  const trusted = (event: { senderFrame: { url: string } | null }) => !!event.senderFrame && own(event.senderFrame.url);
+  ipcMain.handle("sources", async (event) => {
+    if (!trusted(event)) return [];
+    const mine = BrowserWindow.getAllWindows().map((window) => window.getMediaSourceId().split(":")[1]);
+    offered = (await desktopCapturer.getSources({ types: ["screen", "window"], thumbnailSize: { width: 400, height: 250 } })).filter((source) => source.id.startsWith("screen") || (source.name && !mine.includes(source.id.split(":")[1])));
+    const screens = offered.filter((source) => source.id.startsWith("screen"));
+    return offered.map((source) => {
+      const whole = screens.includes(source);
+      return { id: source.id, name: whole ? (screens.length > 1 ? `Whole screen ${screens.indexOf(source) + 1}` : "Whole screen") : source.name, picture: source.thumbnail.toDataURL(), whole };
+    });
+  });
+  ipcMain.handle("choose", (event, id: string) => {
+    if (trusted(event)) chosen = offered.find((source) => source.id === id) ?? null;
+  });
+  ipcMain.on("steer", (event, act) => trusted(event) && showing && steer(act));
+  ipcMain.on("showing", (event, on: boolean) => {
+    if (!trusted(event)) return;
+    showing = on;
+    if (!on) aim({});
+    drawTray();
+  });
+  session.defaultSession.setDisplayMediaRequestHandler((request, answer) => {
+    const source = chosen;
+    chosen = null;
+    if (!source || !request.frame || !own(request.frame.url)) return answer({});
+    aim(source.id.startsWith("screen") ? { display: source.display_id } : { window: Number(source.id.split(":")[1]) });
+    answer({ video: source });
+  });
+}
+
 function drawTray() {
   const state = running ? `${running} ${running === 1 ? "PC is" : "PCs are"} on` : "No PC is on";
   tray?.setToolTip(`Cloud-PC: ${state}`);
   tray?.setContextMenu(Menu.buildFromTemplate([
     { label: "Open Cloud-PC", click: openWindow },
     { label: state, enabled: false },
+    ...(showing ? [{ label: "Stop showing my PC", click: () => win?.webContents.send("stop") }] : []),
     { type: "separator" },
     { label: running ? "Turn off all PCs and quit" : "Quit", click: () => void quit() },
   ]));
@@ -114,6 +148,7 @@ else {
   app.on("window-all-closed", () => {});
   void app.whenReady().then(() => {
     session.defaultSession.setPermissionRequestHandler((_, permission, answer) => answer(ALLOWED.includes(permission)));
+    answerPage();
     tray = new Tray(picture("tray.png"));
     tray.on("click", openWindow);
     drawTray();

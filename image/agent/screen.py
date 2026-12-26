@@ -12,6 +12,7 @@ from Xlib import X, Xatom, display, error
 from Xlib.ext import shape as outline, xfixes
 from Xlib.protocol import event as xevent
 
+import card
 import docks
 import looks
 import wire
@@ -66,7 +67,7 @@ class Screen:
             "DISPLAY": self.display, "XDG_RUNTIME_DIR": f"{RUN}/{self.number}", "XDG_CURRENT_DESKTOP": "XFCE",
             "XDG_CONFIG_DIRS": "/etc/xdg", "XDG_DATA_DIRS": "/usr/local/share:/usr/share",
             "PULSE_SERVER": PULSE, "PULSE_SINK": f"screen{self.number}", "CLOUDPC_PERSON": self.person, "NO_AT_BRIDGE": "1",
-            "TZ": os.environ.get("TZ", "UTC"),
+            "TZ": os.environ.get("TZ", "UTC"), **card.state["programs"],
         }
 
     async def spawn(self, *command, log="desktop"):
@@ -115,6 +116,14 @@ class Screen:
         await self.sound()
         await self.spawn("dbus-run-session", "--", "sh", "-c", 'echo "$DBUS_SESSION_BUS_ADDRESS" > "$XDG_RUNTIME_DIR/bus"; python3 /opt/cloudpc/agent/looks.py trust & exec /opt/cloudpc/session.sh')
         self._read_shape()
+
+    async def trust(self):
+        with open(f"{RUN}/{self.number}/bus") as source:
+            bus = source.read().strip()
+        process = await asyncio.create_subprocess_exec(
+            "python3", looks.__file__, "trust", env={**self.env(), "DBUS_SESSION_BUS_ADDRESS": bus}, user=UID, group=UID, stderr=asyncio.subprocess.DEVNULL,
+        )
+        await process.wait()
 
     async def sound(self):
         process = await asyncio.create_subprocess_exec(
@@ -244,6 +253,8 @@ class Screen:
             else:
                 parts, wanted = old, None
             self.parts = parts
+            if active:
+                await self._calm()
             for part in old:
                 self._watch([name for number, name in active if number == part], part)
             self.announce()
@@ -251,6 +262,24 @@ class Screen:
                 raise RuntimeError("the screen could not change its size")
             if windows and len(old) > 1:
                 self.loop.call_later(0.5, self._put_back, windows)
+
+    async def _calm(self):
+        """The old picture stays until the desktop has drawn itself in the new size, so nobody sees it flicker."""
+        before, end = None, self.loop.time() + 0.7
+        while self.loop.time() < end:
+            await asyncio.sleep(0.06)
+            now = await asyncio.to_thread(self._pixels)
+            if now == before:
+                return
+            before = now
+
+    def _pixels(self):
+        connection = display.Display(self.display)
+        try:
+            size = connection.screen().root.get_geometry()
+            return b"".join(connection.screen().root.get_image(0, y, size.width, 1, X.ZPixmap, 0xFFFFFFFF).data for y in range(4, size.height, 24))
+        finally:
+            connection.close()
 
     def _windows(self):
         atom = self.watch.intern_atom
@@ -336,9 +365,14 @@ class Screen:
         for name in missing:
             kind = KINDS[name]
             region = (self.left(part), 0, *self.parts[part])
-            self.streams[part, name] = VideoStream(self.display, name, lambda data, key, kind=kind: self._packet(kind, data, key, part), region)
+            self.streams[part, name] = VideoStream(self.display, name, lambda data, key, kind=kind: self._packet(kind, data, key, part), region, lambda: self.loop.call_soon_threadsafe(self._again, part))
         for stream in reversed(self.streams.values()):
             stream.start()
+
+    def _again(self, part):
+        codecs = [name for number, name in self.streams if number == part]
+        self._watch([], part)
+        self._watch(codecs, part)
 
     def stream(self, codecs, part=0):
         self._watch(codecs, part)

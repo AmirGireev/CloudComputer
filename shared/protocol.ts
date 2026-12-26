@@ -1,5 +1,5 @@
 // Describes everything the browser and the host say to each other.
-export const PACKET = { h264: 1, jpeg: 2, audio: 3 } as const;
+export const PACKET = { h264: 1, jpeg: 2, audio: 3, thumb: 4 } as const;
 export type Codec = "h264" | "jpeg";
 export type PcStatus = "off" | "starting" | "on" | "busy" | "error";
 
@@ -26,13 +26,18 @@ export interface ScreenInfo {
   person: string;
   parts: Part[];
   phone: boolean;
+  own?: { title: string; steer: boolean; allowed: string[] };
 }
+
+export type Steer = { x: number; y: number; buttons: number } | { sym: number; down: boolean } | { gone: true };
 
 export interface Rules {
   people: number;
   screens: number;
   memoryGb: number;
   cpus: number;
+  card: boolean;
+  cardPicture: boolean;
   start: boolean;
   copy: boolean;
   programs: boolean;
@@ -65,6 +70,11 @@ export interface Pc {
   twin: Twin | null;
 }
 
+export interface Card {
+  name: string;
+  picture: boolean;
+}
+
 export interface Settings {
   running: number;
   autostart: boolean;
@@ -72,6 +82,7 @@ export interface Settings {
 
 export interface HostSettings extends Settings {
   most: { memoryGb: number; cpus: number };
+  card: Card;
   canAutostart: boolean;
 }
 
@@ -164,6 +175,7 @@ export interface Helper {
   pc: string;
   status: "idle" | "working";
   screen: number | null;
+  mine: boolean;
   notes: HelperNote[];
 }
 
@@ -180,7 +192,10 @@ export type ToServer =
   | { t: "paste"; text: string }
   | { t: "keyframe" }
   | { t: "menu" }
-  | { t: "watchOnly"; on: boolean; part?: number };
+  | { t: "watchOnly"; on: boolean; part?: number }
+  | { t: "share"; pc: string; title: string; width: number; height: number; steer: boolean }
+  | { t: "shared"; width: number; height: number }
+  | { t: "allow"; person: string; on: boolean };
 
 export type ToClient =
   | { t: "state"; me: string; people: Person[]; pcs: Pc[]; invites: Record<string, string>; sharing: Sharing | null; settings: HostSettings | null; helper: Helper | null }
@@ -191,4 +206,6 @@ export type ToClient =
   | { t: "cursors"; list: { person: string; x: number; y: number; down: boolean }[] }
   | { t: "clip"; text: string }
   | { t: "thumb"; pc: string; screen: number; part: number; jpg: string }
+  | { t: "wanted"; codecs: Codec[]; key: boolean }
+  | { t: "steer"; act: Steer }
   | { t: "problem"; text: string };

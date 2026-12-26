@@ -6,10 +6,12 @@ import shutil
 import signal
 import sys
 
+import card
 import explain
 import files
 import history
 import looks
+import media
 import twin
 import wire
 from hands import Hands
@@ -18,7 +20,7 @@ from screen import HOME, RUN, UID, Screen
 TOKEN = os.environ["CLOUDPC_TOKEN"]
 NAME = os.environ["CLOUDPC_ID"]
 MAX_SCREENS = 8
-VERSION = 6
+VERSION = 7
 SAVE_EVERY = int(os.environ.get("CLOUDPC_SAVE_EVERY", "300"))
 NO_QUESTIONS = """<?xml version="1.0" encoding="UTF-8"?>
 <channel name="displays" version="1.0">
@@ -75,10 +77,18 @@ class Agent:
             return await self.open_screen(m)
         if op == "screens":
             return [s.describe() for s in self.screens.values()]
+        if op == "card":
+            known = await work(card.use, m["programs"], m["picture"])
+            media.pace.card = card.state["picture"]
+            return known
         if op == "list":
             return await work(files.listing, m["path"])
         if op == "install":
-            return await work(files.install, m["packages"], m.get("folder"))
+            done = await work(files.install, m["packages"], m.get("folder"))
+            if m.get("desktop") and await work(looks.pin_programs, done["installed"]):
+                for screen in list(self.screens.values())[:1]:
+                    await screen.trust()
+            return done
         if op == "installed":
             return sorted(await work(files.installed))
         if op == "changed":
@@ -137,6 +147,8 @@ class Agent:
             return await work(screen.thumbnail, m.get("part", 0), m.get("width", 320))
         if op in ("act", "run"):
             hands = screen.hands.setdefault(m["who"], Hands(screen, m["who"]))
+            if m.get("size"):
+                hands.look_at(m["part"], *m["size"])
             return await (hands.act(m["name"], m["input"]) if op == "act" else hands.run(m["command"]))
         if op == "close":
             del self.screens[screen.number]

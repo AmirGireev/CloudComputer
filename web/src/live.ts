@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from "react";
 import type { ToClient, ToServer } from "../../shared/protocol.ts";
 
-type State = Extract<ToClient, { t: "state" }>;
+export type State = Extract<ToClient, { t: "state" }>;
 type Listener = (message: ToClient) => void;
 
 export interface Toast {
@@ -65,6 +65,14 @@ export class Line {
 
   send(message: ToServer) {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+  }
+
+  sendBytes(bytes: Uint8Array) {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(bytes as Uint8Array<ArrayBuffer>);
+  }
+
+  waiting() {
+    return this.socket?.bufferedAmount ?? 0;
   }
 
   listen(listener: Listener) {

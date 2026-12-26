@@ -6,7 +6,7 @@ import { hostname } from "node:os";
 import { pipeline } from "node:stream/promises";
 import type { Twin } from "../../shared/protocol.ts";
 import type { Agent } from "./agent.ts";
-import { docker, finished, start } from "./docker.ts";
+import { finished, start } from "./docker.ts";
 import type { Peers } from "./peers.ts";
 import { cleanName, container, SHARED, type Pcs } from "./pcs.ts";
 import type { Channel } from "./pipe.ts";
@@ -325,7 +325,7 @@ export class Twins {
 
   private async scan(pc: StoredPc, using?: Agent) {
     const agent = using ?? (await this.pcs.quiet(pc.id));
-    const diff = await docker(["diff", container(pc.id)]);
+    const diff = await this.pcs.touched(pc.id);
     const paths = diff.split("\n").filter((line) => SHARED.test(line)).map((line) => line.slice(2));
     const { book, top } = await agent.call<{ book: string; top: number }>({ op: "scan", paths }, 600_000);
     if (!pc.twin || (pc.twin.book === book && pc.twin.top === top)) return;

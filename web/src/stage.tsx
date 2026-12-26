@@ -77,7 +77,7 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
   }, [line, float, phone, setView, wantedSize]);
 
   useEffect(() => {
-    const p = new Player(canvas.current!, () => setReady(true), (giveUp) => line.send(giveUp ? { t: "codec", codec: "jpeg" } : { t: "keyframe" }));
+    const p = new Player(canvas.current!, () => setReady(true), (giveUp) => line.send(giveUp ? { t: "codec", codec: "jpeg" } : { t: "keyframe" }), (width, height) => setShown({ width, height }));
     player.current = p;
     line.onPacket = (packet) => p.push(packet);
     return () => {
@@ -101,8 +101,9 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
   useEffect(() => line.listen((m) => {
     if (m.t === "at" || m.t === "size") {
       size.current = { width: m.width, height: m.height };
-      setShown(size.current);
       if (m.t === "at") {
+        setShown(size.current);
+        setCursor("default");
         settled.current = nameOf({ ...current.current, part: m.part });
         setPart(m.part);
         onAt(m.screen, m.part);
@@ -119,12 +120,14 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
     let timer = 0;
     const measure = () => {
       const box = stage.current!.getBoundingClientRect();
-      const scale = Math.min(box.width / size.current.width, box.height / size.current.height);
-      setFit({ width: size.current.width * scale, height: size.current.height * scale });
+      const scale = Math.min(box.width / shown.width, box.height / shown.height);
+      setFit({ width: shown.width * scale, height: shown.height * scale });
       clearTimeout(timer);
       timer = window.setTimeout(() => {
         const size = wantedSize(), text = JSON.stringify(size);
         if (current.current.screen !== null || !box.width || text === asked.current) return;
+        const before = JSON.parse(asked.current || "{}") as Partial<typeof size>;
+        if (phone && before.width === size.width && Math.abs(size.height - before.height!) < before.height! * 0.12) return;
         asked.current = text;
         line.send({ t: "size", ...size });
       }, 250);
@@ -170,10 +173,12 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
       role="application"
       aria-label="Screen of the shared PC. Press Control, Alt and Home to leave it."
       onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
         setDropping(true);
       }}
-      onDragLeave={() => setDropping(false)}
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDropping(false)}
       onDrop={(e) => {
         e.preventDefault();
         setDropping(false);
@@ -193,7 +198,7 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
         })}
       </div>
       {waiting && <div className="veil" role="status"><span className="working" />{waiting}</div>}
-      {dropping && <div className="veil">Drop files or folders to put them on the PC's desktop</div>}
+      {dropping && <div className="veil drop">Drop files or folders to put them on the PC's desktop</div>}
     </div>
     {typing && <PhoneKeys line={line} onClose={() => onTyping(false)} />}
   </>);

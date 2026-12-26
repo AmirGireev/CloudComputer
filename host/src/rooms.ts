@@ -1,13 +1,13 @@
 // Connects browsers to screens and passes on video, input and mouse pointers.
 import type { WebSocket } from "ws";
-import { PACKET, type Codec, type Pc, type Person, type Helper, type HostSettings, type Part, type ScreenInfo, type Sharing, type ToClient, type ToServer, type Twin } from "../../shared/protocol.ts";
+import { PACKET, type Codec, type Pc, type Person, type Helper, type HostSettings, type Part, type ScreenInfo, type Sharing, type Steer, type ToClient, type ToServer, type Twin } from "../../shared/protocol.ts";
 import type { Agent } from "./agent.ts";
-import { helperOf, type Desk } from "./helper.ts";
+import { helperOf, ownPcOf, type Desk } from "./helper.ts";
 import type { Pcs } from "./pcs.ts";
 import type { Store, StoredPc, StoredPerson } from "./store.ts";
 
 const BUSY = 1_500_000, CALM = 200_000;
-const PART = 16;
+const PART = 16, FIRST_OWN = 100, HAND = 900;
 
 interface Client {
   ws: WebSocket;
@@ -20,6 +20,7 @@ interface Client {
   needsKey: boolean;
   phone: boolean;
   alive: boolean;
+  shares: { pc: string; screen: number } | null;
 }
 
 interface OpenPart extends Part {
@@ -32,6 +33,8 @@ interface OpenPart extends Part {
 interface OpenScreen extends ScreenInfo {
   parts: OpenPart[];
   sound: boolean;
+  from?: Client;
+  hand?: { person: string; until: number };
 }
 
 const fresh = (part: Part): OpenPart => ({ ...part, stream: "[]", keyAsked: 0, thumb: "" });
@@ -59,6 +62,7 @@ export class Rooms implements Desk {
     pcs.onChange = () => this.changed();
     pcs.onAgent = (pc, agent) => this.attach(pc, agent);
     pcs.onGone = (id) => {
+      for (const screen of this.screens.get(id)?.values() ?? []) if (screen.from) this.stopSharing(screen.from, "This PC was turned off, so yours is no longer shown.");
       this.screens.delete(id);
       for (const client of this.clients) if (client.at?.pc === id) this.lose(client, "This PC was turned off.");
       this.changed();
@@ -77,7 +81,7 @@ export class Rooms implements Desk {
   }
 
   private attach(pc: StoredPc, agent: Agent) {
-    const open = new Map<number, OpenScreen>();
+    const open = new Map([...(this.screens.get(pc.id) ?? [])].filter(([, screen]) => screen.from));
     this.screens.set(pc.id, open);
     agent.on("message", (m) => {
       const viewers = () => this.viewers(pc.id, m.screen);
@@ -97,7 +101,7 @@ export class Rooms implements Desk {
         for (const client of viewers()) this.tell(client, { t: "clip", text: m.text });
       }
     });
-    agent.on("media", (kind, screen, body) => this.media(pc.id, kind, screen, body));
+    agent.on("media", (kind, source, body) => this.media(pc.id, kind, source % PART, Math.floor(source / PART), body));
     void agent.call<ScreenInfo[]>({ op: "screens" }).then((list) => {
       for (const info of list) if (!open.has(info.screen)) open.set(info.screen, this.opened(info));
       this.changed();
@@ -116,8 +120,7 @@ export class Rooms implements Desk {
     if (client.ws.readyState === 1) client.ws.send(JSON.stringify(message));
   }
 
-  private media(pc: string, kind: number, source: number, body: Buffer) {
-    const screen = source % PART, part = Math.floor(source / PART);
+  private media(pc: string, kind: number, screen: number, part: number, body: Buffer) {
     const packet = Buffer.allocUnsafe(body.length + 1);
     packet[0] = kind;
     body.copy(packet, 1);
@@ -155,6 +158,8 @@ export class Rooms implements Desk {
       return;
     }
     part.keyAsked = Date.now();
+    const from = this.screens.get(pc)?.get(number)?.from;
+    if (from) return this.tell(from, { t: "wanted", codecs: JSON.parse(part.stream), key: true });
     this.pcs.state(pc).agent?.send({ op: "keyframe", screen: number, part: which });
   }
 
@@ -168,8 +173,10 @@ export class Rooms implements Desk {
       const wanted = JSON.stringify(codecs);
       if (wanted === part.stream) continue;
       part.stream = wanted;
-      agent.send({ op: "stream", screen: number, part: part.part, codecs });
+      if (screen.from) this.tell(screen.from, { t: "wanted", codecs, key: true });
+      else agent.send({ op: "stream", screen: number, part: part.part, codecs });
     }
+    if (screen.from) return;
     const sound = viewers.some((c) => c.sound);
     if (sound === screen.sound) return;
     screen.sound = sound;
@@ -177,12 +184,12 @@ export class Rooms implements Desk {
   }
 
   connect(ws: WebSocket, person: StoredPerson) {
-    const client: Client = { ws, person, at: null, side: false, codec: "jpeg", sound: false, thumbs: false, needsKey: true, phone: false, alive: true };
+    const client: Client = { ws, person, at: null, side: false, codec: "jpeg", sound: false, thumbs: false, needsKey: true, phone: false, alive: true, shares: null };
     ws.on("pong", () => (client.alive = true));
     this.clients.add(client);
     let work = Promise.resolve();
     ws.on("message", (data, binary) => {
-      if (binary) return;
+      if (binary) return this.shown(client, data as Buffer);
       let message: ToServer;
       try {
         message = JSON.parse(data.toString());
@@ -200,6 +207,7 @@ export class Rooms implements Desk {
     ws.on("close", () => {
       this.clients.delete(client);
       this.leave(client);
+      this.stopSharing(client);
       this.changed();
     });
     this.changed();
@@ -240,7 +248,7 @@ export class Rooms implements Desk {
     client.needsKey = true;
     this.tell(client, { t: "at", pc, screen: number, part: part.part, width: part.width, height: part.height });
     this.updateStreams(pc, number);
-    this.pcs.state(pc).agent?.send({ op: "shape", screen: number });
+    if (!screen.from) this.pcs.state(pc).agent?.send({ op: "shape", screen: number });
     this.movedAt.add(`${pc}/${number}`);
     part.keyAsked = 0;
     this.askKey(pc, number, part.part);
@@ -270,12 +278,85 @@ export class Rooms implements Desk {
     return { agent, screen: info.screen };
   }
 
-  point(pc: string, screen: number, person: string, x: number, y: number, down: boolean) {
-    this.pointers.set(person, { person, x, y, down, place: `${pc}/${screen}`, part: 0 });
+  seat(pc: string, person: string, part: number) {
+    const agent = this.pcs.live.get(pc)?.agent, screen = [...(this.screens.get(pc)?.values() ?? [])].find((open) => open.person === person);
+    const chosen = partOf(screen, part) ?? screen?.parts[0];
+    if (!agent || !screen || !chosen) throw new Error("Open your own screen on this PC first.");
+    return { agent, screen: screen.screen, part: chosen.part, width: chosen.width, height: chosen.height };
+  }
+
+  point(pc: string, screen: number, person: string, x: number, y: number, down: boolean, part = 0) {
+    this.pointers.set(person, { person, x, y, down, place: `${pc}/${screen}`, part });
     this.movedAt.add(`${pc}/${screen}`);
   }
 
+  unpoint(person: string) {
+    const known = this.pointers.get(person);
+    this.pointers.delete(person);
+    if (known) this.movedAt.add(known.place);
+  }
+
+  private share(client: Client, m: Extract<ToServer, { t: "share" }>) {
+    const pc = this.pcs.get(String(m.pc)), open = this.screens.get(pc.id), owner = ownPcOf(client.person.id);
+    if (!this.store.canUse(client.person, pc)) throw new Error("You are not invited to this PC.");
+    if (!open || !this.pcs.live.get(pc.id)?.agent) throw new Error("Turn this PC on first.");
+    for (const other of this.clients) if (other.person.id === client.person.id) this.stopSharing(other, other === client ? undefined : "Your PC is now shown from another window.");
+    let screen = FIRST_OWN;
+    while (open.has(screen)) screen++;
+    const part = fresh({ part: 0, width: clamp(m.width, 2, 7680), height: clamp(m.height, 2, 4320), watchOnly: true });
+    open.set(screen, { screen, person: owner, phone: false, parts: [part], sound: false, from: client, own: { title: String(m.title).slice(0, 80), steer: m.steer === true, allowed: [] } });
+    client.shares = { pc: pc.id, screen };
+    this.changed();
+  }
+
+  private stopSharing(client: Client, reason?: string) {
+    if (!client.shares) return;
+    const { pc, screen: number } = client.shares;
+    client.shares = null;
+    if (reason) this.tell(client, { t: "lost", reason });
+    this.screens.get(pc)?.delete(number);
+    for (const viewer of this.viewers(pc, number)) this.lose(viewer, "This PC is no longer shown.");
+    this.changed();
+  }
+
+  private shown(client: Client, packet: Buffer) {
+    const { pc, screen: number } = client.shares ?? {}, screen = pc && this.screens.get(pc)?.get(number!);
+    if (!screen || packet.length < 3) return;
+    const kind = packet[0]!, part = screen.parts[0]!;
+    if (kind === PACKET.h264 || kind === PACKET.jpeg) return this.media(pc, kind, number!, 0, packet.subarray(1));
+    if (kind !== PACKET.thumb) return;
+    part.thumb = packet.subarray(1).toString("base64");
+    for (const other of this.audience(pc)) this.tell(other, { t: "thumb", pc, screen: number!, part: 0, jpg: part.thumb });
+  }
+
+  private steer(client: Client, screen: OpenScreen, act: Steer) {
+    const { person } = client, hand = screen.hand, now = Date.now();
+    if (!screen.own!.steer || !screen.own!.allowed.includes(person.id) || (hand && hand.person !== person.id && now < hand.until)) return;
+    screen.hand = "gone" in act ? undefined : { person: person.id, until: now + ("buttons" in act && act.buttons ? 20_000 : HAND) };
+    this.tell(screen.from!, { t: "steer", act });
+  }
+
   private handle(client: Client, m: Exclude<ToServer, { t: "enter" | "view" }>) {
+    if (m.t === "share") {
+      try {
+        return this.share(client, m);
+      } catch (problem) {
+        return this.tell(client, { t: "lost", reason: (problem as Error).message });
+      }
+    }
+    if (m.t === "shared" || m.t === "allow") {
+      const { pc, screen: number } = client.shares ?? {}, screen = pc && this.screens.get(pc)?.get(number!);
+      if (!screen) return;
+      if (m.t === "shared") {
+        Object.assign(screen.parts[0]!, { width: clamp(m.width, 2, 7680), height: clamp(m.height, 2, 4320) });
+        for (const viewer of this.viewers(pc, number!)) this.tell(viewer, { t: "size", width: screen.parts[0]!.width, height: screen.parts[0]!.height });
+      } else {
+        const rest = screen.own!.allowed.filter((id) => id !== m.person);
+        screen.own!.allowed = m.on === true && this.store.state.people[String(m.person)] ? [...rest, String(m.person)] : rest;
+        if (m.on !== true) this.tell(client, { t: "steer", act: { gone: true } });
+      }
+      return this.changed();
+    }
     if (m.t === "codec") client.codec = m.codec === "h264" ? "h264" : "jpeg";
     if (m.t === "sound") client.sound = m.on === true;
     if (m.t === "thumbs") {
@@ -319,7 +400,10 @@ export class Rooms implements Desk {
       const x = clamp(m.x, 0, size.width - 1), y = clamp(m.y, 0, size.height - 1), buttons = clamp(m.buttons, 0, 127);
       this.pointers.set(client.person.id, { person: client.person.id, x, y, down: (buttons & 7) > 0, place: `${pc}/${number}`, part: there });
       this.movedAt.add(`${pc}/${number}`);
+      if (screen.from) return this.steer(client, screen, { x: x / size.width, y: y / size.height, buttons });
       if (!locked.includes(there)) agent.send({ op: "pointer", screen: number, who: client.person.id, part: there, x, y, buttons });
+    } else if (screen.from) {
+      if (m.t === "key") this.steer(client, screen, { sym: clamp(m.sym, 0, 0xffffffff), down: m.down === true });
     } else if (allowed && m.t === "key") {
       agent.send({ op: "key", screen: number, who: client.person.id, sym: clamp(m.sym, 0, 0xffffffff), down: m.down === true, locked });
     } else if (allowed && m.t === "menu") {
@@ -337,7 +421,9 @@ export class Rooms implements Desk {
     if (!still) {
       this.pointers.delete(client.person.id);
       this.movedAt.add(`${at.pc}/${at.screen}`);
-      this.pcs.live.get(at.pc)?.agent?.send({ op: "leave", screen: at.screen, who: client.person.id });
+      const screen = this.screens.get(at.pc)?.get(at.screen);
+      if (screen?.from) this.steer(client, screen, { gone: true });
+      else this.pcs.live.get(at.pc)?.agent?.send({ op: "leave", screen: at.screen, who: client.person.id });
     }
     this.updateStreams(at.pc, at.screen);
   }
@@ -350,12 +436,15 @@ export class Rooms implements Desk {
   async closeScreen(pc: string, number: number, person: StoredPerson, part?: number) {
     const screen = this.screens.get(pc)?.get(number);
     if (!screen) return;
-    if (screen.person !== person.id && screen.person !== helperOf(person.id) && !person.host) throw new Error("Only its owner can close this screen.");
+    if (screen.person !== person.id && screen.person !== helperOf(person.id) && screen.person !== ownPcOf(person.id) && !person.host) throw new Error("Only its owner can close this screen.");
+    if (screen.from) return this.stopSharing(screen.from, "Your PC is no longer shown.");
     if (part === undefined || (screen.parts.length === 1 && partOf(screen, part))) await this.endScreen(pc, number);
     else await this.pcs.state(pc).agent?.call({ op: "remove", screen: number, part });
   }
 
   private async endScreen(pc: string, number: number) {
+    const from = this.screens.get(pc)!.get(number)?.from;
+    if (from) return this.stopSharing(from, "Your PC is no longer shown.");
     this.screens.get(pc)!.delete(number);
     for (const client of this.viewers(pc, number)) this.lose(client, "This screen was closed.");
     this.changed();
@@ -366,7 +455,7 @@ export class Rooms implements Desk {
     for (const client of this.clients) if (client.person.id === person) root ? client.ws.close(1012, "changed") : client.ws.close(4001, "removed");
     for (const [pc, open] of this.screens) {
       if (root && this.store.state.pcs[pc]?.root !== root) continue;
-      for (const [number, screen] of open) if (screen.person === person || screen.person === helperOf(person)) void this.endScreen(pc, number).catch(() => {});
+      for (const [number, screen] of open) if ([person, helperOf(person), ownPcOf(person)].includes(screen.person)) void this.endScreen(pc, number).catch(() => {});
     }
   }
 
@@ -377,7 +466,8 @@ export class Rooms implements Desk {
     for (const place of moved) {
       const [pc, number] = place.split("/") as [string, string];
       const viewers = this.viewers(pc, Number(number));
-      const people = new Set([...viewers.map((c) => c.person.id), this.screens.get(pc)?.get(Number(number))?.person ?? ""]);
+      const owner = this.screens.get(pc)?.get(Number(number))?.person ?? "";
+      const people = new Set([...viewers.map((c) => c.person.id), owner, helperOf(owner)]);
       for (const client of viewers) {
         const list = [...people].filter((id) => id !== client.person.id).map((id) => this.pointers.get(id)).filter((p) => !!p && p.place === place && p.part === client.at!.part).map((p) => p!);
         this.tell(client, { t: "cursors", list: list.map(({ person, x, y, down }) => ({ person, x, y, down })) });
@@ -397,6 +487,7 @@ export class Rooms implements Desk {
       if (!agent || !audience.length) continue;
       const width = audience.some((c) => !c.at) ? 720 : 320;
       for (const screen of open.values()) {
+        if (screen.from) continue;
         for (const part of screen.parts) {
           const jpg = await agent.call<string>({ op: "thumb", screen: screen.screen, part: part.part, width }, 5000).catch(() => "");
           if (!jpg || jpg === part.thumb || !this.screens.has(pc)) continue;
@@ -435,11 +526,13 @@ export class Rooms implements Desk {
         const shown = at && visible.some((pc) => pc.id === at.pc) ? at : null;
         return { id: p.id, name: p.name, color: p.color, host: p.host, starts: person.host ? p.starts ?? [] : [], uses: person.host ? p.roots : [], online: online.has(p.id), at: shown };
       });
-    for (const p of people.filter((p) => pcsUse(this.screens, helperOf(p.id)))) people.push({ ...p, id: helperOf(p.id), name: `AI for ${p.name}`, host: false, online: false, at: null });
+    for (const p of people.filter((p) => pcsUse(this.screens, helperOf(p.id)) || this.pointers.has(helperOf(p.id)))) people.push({ ...p, id: helperOf(p.id), name: `AI for ${p.name}`, host: false, online: false, at: null });
+    const sharing = new Set(visible.flatMap((pc) => [...(this.screens.get(pc.id)?.values() ?? [])].map((screen) => screen.person)));
+    for (const p of people.filter((p) => sharing.has(ownPcOf(p.id)))) people.push({ ...p, id: ownPcOf(p.id), name: p.id === person.id ? "Your PC" : `${p.name}'s PC`, host: false, online: false, at: null });
     const pcs = visible.map((pc): Pc => {
       const live = this.pcs.state(pc.id);
-      const screens = [...(this.screens.get(pc.id)?.values() ?? [])].map(({ screen, person: owner, parts, phone }): ScreenInfo => (
-        { screen, person: owner, phone, parts: parts.map(({ part, width, height, watchOnly }) => ({ part, width, height, watchOnly: watchOnly === true })) }));
+      const screens = [...(this.screens.get(pc.id)?.values() ?? [])].map(({ screen, person: owner, parts, phone, own }): ScreenInfo => (
+        { screen, person: owner, phone, own, parts: parts.map(({ part, width, height, watchOnly }) => ({ part, width, height, watchOnly: watchOnly === true })) }));
       const may = {
         start: this.store.mayStart(person, pc), stop: this.mayStop(person, pc), copy: this.store.may(person, pc, "copy"),
         programs: this.store.may(person, pc, "programs"), invite: this.store.may(person, pc, "invite"),

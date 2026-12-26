@@ -1,5 +1,5 @@
 // Shows small live previews of all screens and lets people switch between them or pull them out.
-import { ChevronLeft, ChevronRight, Eye, Maximize2, PictureInPicture2, Plus, SquareArrowOutUpRight, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Eye, Maximize2, MonitorUp, PictureInPicture2, Plus, SquareArrowOutUpRight, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import type { Part, Pc, Person, ScreenInfo } from "../../shared/protocol.ts";
 import { api } from "./api.ts";
@@ -128,6 +128,7 @@ interface ScreensProps {
   current: Current;
   visit: (target: Target) => void;
   onAdd: () => void;
+  onOwnPc: () => void;
   onPull: (pulled: Pulled, x?: number, y?: number) => void;
   onWindow: (pulled: Pulled, at?: { screenX: number; screenY: number }) => void;
 }
@@ -144,7 +145,7 @@ interface Closing {
   text: string;
 }
 
-export function Screens({ family, people, me, phone, current, visit, onAdd, onPull, onWindow }: ScreensProps) {
+export function Screens({ family, people, me, phone, current, visit, onAdd, onOwnPc, onPull, onWindow }: ScreensProps) {
   const { thumbs } = useLive();
   const { run } = useTask();
   const [fan, setFan] = useState<{ key: string; left: number; bottom: number } | null>(null);
@@ -204,19 +205,19 @@ export function Screens({ family, people, me, phone, current, visit, onAdd, onPu
       if (outside(e)) onWindow(pulled, e);
       else if (e.clientY < document.querySelector(".shelf")!.getBoundingClientRect().top) onPull(pulled, e.clientX - 220, e.clientY - 20);
     };
-    const mayClose = mine ? several || !active : me.host || screen.person === `ai-${me.id}`;
+    const mayClose = mine ? several || !active : me.host || screen.person === `ai-${me.id}` || screen.person === `pc-${me.id}`;
     const askClose = () => setClosing({
       path: `pcs/${pc.id}/screens/${screen.screen}/${part.part}`,
       title: `Close ${mine ? (several ? `your screen ${index + 1}` : "your screen") : `${owner?.name ?? "this guest"}'s screen${several ? ` ${index + 1}` : ""}`}?`,
-      text: several ? "Open windows move to the other screen. Nothing gets lost." : "All programs on it are closed. Anything that is not saved is lost.",
+      text: screen.own ? "Nobody can see or control it any more." : several ? "Open windows move to the other screen. Nothing gets lost." : "All programs on it are closed. Anything that is not saved is lost.",
     });
     return (
       <div key={`${screen.screen}/${part.part}`} className="mini" style={{ "--owner": colorOf(screen) } as CSSProperties} data-active={active}>
         <button type="button" aria-current={active} aria-label={`${mine ? "Your screen" : `${owner?.name ?? "Someone"}'s screen`}${several ? ` ${index + 1}` : ""} on ${pc.name}`}
           onPointerDown={start} onPointerMove={move} onPointerUp={drop} onPointerCancel={() => (setGhost(null), (press.current = null))}
-          onClick={() => !press.current?.moved && (setFan(null), visit({ pc: pc.id, screen: mine ? null : screen.screen, part: part.part }))}>
+          onClick={() => !press.current?.moved && (setFan(null), screen.person === `pc-${me.id}` ? onOwnPc() : visit({ pc: pc.id, screen: mine ? null : screen.screen, part: part.part }))}>
           {picture ? <img src={picture} alt="" draggable={false} /> : <i />}
-          <span>{name}{part.watchOnly && <Eye aria-label="Watching only" />}</span>
+          <span>{name}{(screen.own ? !screen.own.allowed.includes(me.id) : part.watchOnly) && <Eye aria-label="Watching only" />}</span>
         </button>
         {here.length > 0 && <div className="dots">{here.map((p) => <b key={p.id} style={{ background: p.color }} title={p.name} />)}</div>}
         <div className="over">
@@ -265,6 +266,7 @@ export function Screens({ family, people, me, phone, current, visit, onAdd, onPu
           {!phone && !here && all.length > 1 ? pile(pc, pc.id, all.flatMap((group) => group.shown), "All screens") : (<>
             {all.filter((group) => group.screen === mine).map(one)}
             {here && mine && !phone && <button type="button" className="enter" disabled={full} title={full ? `Everyone can have ${pc.rules.screens} ${pc.rules.screens === 1 ? "screen" : "screens"} on this PC` : undefined} onClick={onAdd}><Plus />Add screen</button>}
+            {here && !phone && !pc.screens.some((s) => s.person === `pc-${me.id}`) && <button type="button" className="enter" title="Show your own computer as one more screen" onClick={onOwnPc}><MonitorUp />My own PC</button>}
             {all.filter((group) => group.screen !== mine).map(one)}
           </>)}
           {!mine && <button type="button" className="enter" disabled={!pc.may.start && pc.status !== "on" && pc.status !== "starting"} onClick={() => visit({ pc: pc.id, screen: null })}>{pc.status === "on" ? "Work here" : pc.status === "starting" ? "Starting" : pc.may.start ? "Turn on" : "Off"}</button>}

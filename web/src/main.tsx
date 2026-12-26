@@ -6,6 +6,7 @@ import { api, errorText } from "./api.ts";
 import { Home } from "./home.tsx";
 import { Join } from "./join.tsx";
 import { live } from "./live.ts";
+import { ShowingBar } from "./ownpc.tsx";
 import { Scene, Toasts } from "./parts.tsx";
 import "./styles.css";
 import { OwnWindow } from "./window.tsx";
@@ -51,4 +52,11 @@ function App() {
   return area === "pc" && value ? <Workspace id={value} go={go} /> : <Home go={go} />;
 }
 
-createRoot(document.getElementById("root")!).render(<><App /><Toasts /></>);
+for (const type of ["dragover", "drop"] as const) {
+  addEventListener(type, (e) => {
+    if (e.defaultPrevented) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+  });
+}
+createRoot(document.getElementById("root")!).render(<><App /><ShowingBar /><Toasts /></>);

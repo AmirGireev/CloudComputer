@@ -26,6 +26,8 @@ export interface StoredPc {
   root: string;
   parent: string | null;
   image: string;
+  layer?: string;
+  card?: boolean;
   token: string;
   invite: string;
   createdBy: string;
@@ -119,7 +121,7 @@ export class Store {
 
   rules(pc: StoredPc): Rules {
     const own = this.state.pcs[pc.root]?.rules;
-    return { people: MOST_PEOPLE, screens: MOST_SCREENS, memoryGb: config.memoryGb, cpus: config.cpus, start: false, copy: true, programs: true, invite: true, ...own };
+    return { people: MOST_PEOPLE, screens: MOST_SCREENS, memoryGb: config.memoryGb, cpus: config.cpus, card: false, cardPicture: false, start: false, copy: true, programs: true, invite: true, ...own };
   }
 
   addPerson(name: string, host: boolean, root?: string) {

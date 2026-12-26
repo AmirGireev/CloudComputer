@@ -36,7 +36,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
   const pcs = new Pcs(store, () => {
     if (setup.state.image !== "ready") throw new Error("Linux is not set up yet.");
     return setup.image;
-  });
+  }, () => setup.cardOptions());
   const rooms = new Rooms(store, pcs);
   const share = new ShareState(wire);
   const helpers = new Helpers(rooms, config.addresses);
@@ -56,7 +56,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     server.emit("connection", channel);
   };
   rooms.twin = (pc) => twins.view(pc);
-  rooms.settings = () => ({ ...store.settings, most: setup.most, canAutostart });
+  rooms.settings = () => ({ ...store.settings, most: setup.most, card: setup.card, canAutostart });
   rooms.helper = (person) => helpers.view(person);
   helpers.onChange = () => rooms.changed();
   rooms.sharing = () => share.state;
@@ -69,7 +69,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     twins.changed();
   };
   setup.onChange = () => rooms.changed();
-  const sockets = new WebSocketServer({ noServer: true, maxPayload: 1_000_000, perMessageDeflate: false });
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: 4_000_000, perMessageDeflate: false });
 
   function cookieOf(request: IncomingMessage) {
     const found = (request.headers.cookie ?? "").split(/; */).find((part) => part.startsWith(`${COOKIE}=`));
@@ -166,7 +166,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     const limits = { people: [1, MOST_PEOPLE], screens: [1, MOST_SCREENS], memoryGb: [2, most.memoryGb], cpus: [1, most.cpus] } as const;
     const next: Partial<Rules> = { ...pc.rules };
     for (const name of ["people", "screens", "memoryGb", "cpus"] as const) if (body[name] !== undefined) next[name] = numberFrom(body[name], limits[name][0], limits[name][1]);
-    for (const name of ["start", "copy", "programs", "invite"] as const) if (typeof body[name] === "boolean") next[name] = body[name];
+    for (const name of ["start", "copy", "programs", "invite", "card", "cardPicture"] as const) if (typeof body[name] === "boolean") next[name] = body[name];
     pc.rules = next;
     if (Array.isArray(body.starts)) {
       for (const other of Object.values(store.state.people)) {
@@ -383,10 +383,13 @@ export function createHost(store = new Store(config.data), canAutostart = false)
       if (method === "GET") return reply(response, 200, await agent.call({ op: "installed" }));
       const names = (await bodyOf(request)).packages;
       if (!Array.isArray(names) || !names.length || names.length > 20) throw new Refused(400, "Choose a program first.");
-      return reply(response, 200, await agent.call({ op: "install", packages: names.map(String) }, 1_800_000));
+      return reply(response, 200, await agent.call({ op: "install", packages: names.map(String), desktop: true }, 1_800_000));
     }
     if (action === "helper") {
-      if (method === "POST") helpers.start(person.id, person.name, id, String((await bodyOf(request)).text ?? ""));
+      if (method === "POST") {
+        const { text, part } = await bodyOf(request);
+        helpers.start(person.id, person.name, id, String(text ?? ""), Number.isInteger(part) ? part : null);
+      }
       else if (method === "DELETE") helpers.stop(person.id);
       else throw new Refused(404, "Not found.");
       return reply(response, 200, {});
