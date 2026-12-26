@@ -2,6 +2,8 @@
 
 Cloud-PC is a real Linux computer that a whole team opens with a link. Everyone gets their own screen, or you work together on the same one.
 
+**Website:** [Open Cloud-PC](https://cloudcomputer-site.vercel.app/)
+
 **Built with:** Electron, React, TypeScript, Node.js, Python, Docker
 
 ## 1. Working on one screen
