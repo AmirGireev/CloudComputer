@@ -12,6 +12,7 @@ import extras
 import files
 import found
 import history
+import incoming
 import looks
 import media
 import twin
@@ -22,7 +23,7 @@ from screen import HOME, RUN, UID, Screen
 TOKEN = os.environ["CLOUDPC_TOKEN"]
 NAME = os.environ["CLOUDPC_ID"]
 MAX_SCREENS = 8
-VERSION = 7
+VERSION = 8
 SAVE_EVERY = int(os.environ.get("CLOUDPC_SAVE_EVERY", "300"))
 NO_QUESTIONS = """<?xml version="1.0" encoding="UTF-8"?>
 <channel name="displays" version="1.0">
@@ -44,6 +45,8 @@ class Agent:
             _, _, hello = await asyncio.wait_for(wire.read(reader), 5)
             if hello.get("token") != TOKEN:
                 return
+            if "unpack" in hello:
+                return await self.take_in(reader, writer, hello["unpack"])
             if self.writer:
                 self.writer.close()
             self.writer = writer
@@ -64,6 +67,15 @@ class Agent:
                 for screen in self.screens.values():
                     screen.quiet()
             writer.close()
+
+    async def take_in(self, reader, writer, folder):
+        try:
+            await incoming.unpack(reader, folder)
+            reply = {"op": "unpacked"}
+        except Exception as problem:
+            reply = {"op": "unpacked", "error": str(problem) or type(problem).__name__}
+        writer.write(wire.pack_json(reply))
+        await writer.drain()
 
     async def answer(self, message, screen):
         try:

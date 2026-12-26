@@ -55,9 +55,11 @@ export class Agent extends EventEmitter<AgentEvents> {
   private waiting = new Map<number, { done: (value: any) => void; fail: (e: Error) => void }>();
   private next = 1;
   private readonly socket: Socket;
+  private readonly token: string;
 
-  private constructor(socket: Socket) {
+  private constructor(socket: Socket, token: string) {
     super();
+    this.token = token;
     this.socket = socket;
     const splitter = new Splitter((kind, screen, body) => {
       if (kind !== 0) return void this.emit("media", kind, screen, body);
@@ -93,7 +95,7 @@ export class Agent extends EventEmitter<AgentEvents> {
   private static attempt(port: number, token: string) {
     return new Promise<Agent>((done, fail) => {
       const socket = connect(port, "127.0.0.1");
-      const agent = new Agent(socket);
+      const agent = new Agent(socket, token);
       const timer = setTimeout(() => socket.destroy(), 4000);
       socket.on("connect", () => socket.write(frame({ token })));
       agent.once("closed", () => {
@@ -127,6 +129,23 @@ export class Agent extends EventEmitter<AgentEvents> {
       });
       this.send({ ...message, id });
     });
+  }
+
+  // Uses a connection of its own, because a large file would hold up the picture.
+  unpack(folder: string) {
+    const socket = connect({ port: this.socket.remotePort!, host: "127.0.0.1", allowHalfOpen: true });
+    const done = new Promise<void>((done, fail) => {
+      const splitter = new Splitter((_kind, _screen, body) => {
+        const { error } = JSON.parse(body.toString());
+        error ? fail(new Error(error)) : done();
+      });
+      socket.on("data", (part: Buffer) => splitter.push(part));
+      socket.on("error", () => {});
+      socket.on("close", () => fail(new Error("The upload was interrupted.")));
+    });
+    done.catch(() => {});
+    socket.write(frame({ token: this.token, unpack: folder }));
+    return { socket, done };
   }
 
   close() {

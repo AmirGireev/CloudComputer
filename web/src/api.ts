@@ -16,15 +16,4 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   return value as T;
 }
 
-export function upload(path: string, file: Blob, onProgress: (part: number) => void) {
-  return new Promise<void>((done, fail) => {
-    const request = new XMLHttpRequest();
-    request.open("PUT", `/api/${path}`);
-    request.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
-    request.onload = () => (request.status < 300 ? done() : fail(new Error(JSON.parse(request.responseText || "{}").error ?? "The upload failed.")));
-    request.onerror = () => fail(new Error("The upload was interrupted."));
-    request.send(file);
-  });
-}
-
 export const errorText = (problem: unknown) => (problem instanceof Error ? problem.message : String(problem));
