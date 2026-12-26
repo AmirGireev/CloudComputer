@@ -46,13 +46,12 @@ export function createHost(store = new Store(config.data), canAutostart = false)
   const incoming = new Incoming(pcs);
   const peers = new Peers(() => store.identity(), config.bootstrap);
   const twins = new Twins(store, pcs, peers);
-  const paint = pcs.onChange;
   pcs.onChange = () => {
-    paint();
+    rooms.changed();
     twins.changed();
   };
   twins.onChange = () => rooms.changed();
-  twins.personOf = (request) => personOf(request);
+  twins.personOf = personOf;
   twins.address = () => share.address;
   twins.signIn = (server, channel, person) => {
     guests.set(channel, person);
@@ -74,20 +73,16 @@ export function createHost(store = new Store(config.data), canAutostart = false)
   setup.onChange = () => rooms.changed();
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 4_000_000, perMessageDeflate: false });
 
-  function cookieOf(request: IncomingMessage) {
-    const found = (request.headers.cookie ?? "").split(/; */).find((part) => part.startsWith(`${COOKIE}=`));
-    return found?.slice(COOKIE.length + 1);
+  const guests = new WeakMap<object, StoredPerson>();
+  function personOf(request: IncomingMessage) {
+    const guest = guests.get(request.socket), cookie = (request.headers.cookie ?? "").split(/; */).find((part) => part.startsWith(`${COOKIE}=`));
+    return guest ? (store.state.people[guest.id] ?? null) : store.personFrom(cookie?.slice(COOKIE.length + 1));
   }
 
-  const guests = new WeakMap<object, StoredPerson>();
-  const personOf = (request: IncomingMessage) => {
-    const guest = guests.get(request.socket);
-    return guest ? (store.state.people[guest.id] ?? null) : store.personFrom(cookieOf(request));
-  };
-  const sameSite = (request: IncomingMessage) => {
+  function sameSite(request: IncomingMessage) {
     const origin = request.headers.origin;
     return !origin || (URL.canParse(origin) && new URL(origin).host === request.headers.host);
-  };
+  }
 
   function signIn(response: ServerResponse, request: IncomingMessage, cookie: string) {
     const safe = request.headers["x-forwarded-proto"] === "https" ? "; Secure" : "";
@@ -95,11 +90,14 @@ export function createHost(store = new Store(config.data), canAutostart = false)
   }
 
   async function bodyOf(request: IncomingMessage): Promise<Record<string, any>> {
-    let text = "";
+    const parts: Buffer[] = [];
+    let size = 0;
     for await (const part of request) {
-      text += part;
-      if (text.length > 1_000_000) throw new Refused(413, "That is too much at once.");
+      parts.push(part);
+      size += part.length;
+      if (size > 1_000_000) throw new Refused(413, "That is too much at once.");
     }
+    const text = Buffer.concat(parts).toString();
     try {
       const value = text ? JSON.parse(text) : {};
       if (value && typeof value === "object") return value;
@@ -137,12 +135,24 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     return pc;
   }
 
+  function invitedTo(token: string) {
+    const pc = Object.values(store.state.pcs).find((p) => p.invite && same(p.invite, token));
+    if (!pc) throw new Refused(404, "This invitation no longer works. Ask for a new link.");
+    return pc;
+  }
+
+  function guestFrom(id: string, root?: string) {
+    const other = Object.hasOwn(store.state.people, id) ? store.state.people[id] : undefined;
+    if (!other || other.host || (root && !other.roots.includes(root))) throw new Refused(404, "This person is not here.");
+    return other;
+  }
+
   function requireHost(person: StoredPerson) {
     if (!person.host) throw new Refused(403, "Only the host can do that.");
   }
 
   function requireStart(person: StoredPerson, pc: StoredPc) {
-    if (["off", "error"].includes(pcs.state(pc.id).status) && !store.mayStart(person, pc)) throw new Refused(403, `${pc.name} is off. Ask the host to turn it on or to allow you to turn it on.`);
+    if (["off", "error"].includes(pcs.state(pc.id).status) && !store.mayStart(person, pc)) throw new Refused(403, `${pc.name} is off. Ask the host to turn it on.`);
   }
 
   function forget(other: StoredPerson) {
@@ -196,30 +206,26 @@ export function createHost(store = new Store(config.data), canAutostart = false)
 
   async function api(request: IncomingMessage, response: ServerResponse, url: URL) {
     const method = request.method ?? "GET";
-    const parts = url.pathname.split("/").slice(2).map(decodeURIComponent);
-    const [area, id = "", action = "", extra = ""] = parts;
+    const [area, id = "", action = "", extra = "", last] = url.pathname.split("/").slice(2).map(decodeURIComponent);
+    const done = (value: unknown = {}) => reply(response, 200, value);
     if (method !== "GET" && !sameSite(request)) throw new Refused(403, "This request came from another website.");
 
     if (area === "give") {
-      handover.check(id);
+      handover.find(id);
       if (method === "GET") return sendDownload(response, "handover.cloudpc", () => handover.send(id, response));
-      if (method === "POST") return reply(response, 200, handover.done(id));
+      if (method === "POST") return done(handover.done(id));
     }
     if (area === "invite" && method === "GET") {
-      const pc = Object.values(store.state.pcs).find((p) => p.invite && same(p.invite, id));
-      if (!pc) throw new Refused(404, "This invitation no longer works. Ask for a new link.");
-      return reply(response, 200, { name: pc.name, id: pc.id });
+      const pc = invitedTo(id);
+      return done({ name: pc.name, id: pc.id });
     }
     if (area === "join" && method === "POST") {
-      const body = await bodyOf(request);
-      const pc = Object.values(store.state.pcs).find((p) => p.invite && same(p.invite, String(body.token)));
-      if (!pc) throw new Refused(404, "This invitation no longer works. Ask for a new link.");
-      const known = personOf(request);
+      const body = await bodyOf(request), pc = invitedTo(String(body.token)), known = personOf(request);
       if (known) {
         if (!known.host && !known.roots.includes(pc.id)) known.roots.push(pc.id);
         store.save();
       } else signIn(response, request, store.addPerson(cleanName(body.name, "Guest"), false, pc.id).cookie);
-      return reply(response, 200, { pc: pc.id });
+      return done({ pc: pc.id });
     }
 
     const person = personOf(request);
@@ -230,7 +236,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
         store.save();
         rooms.changed();
       }
-      return reply(response, 200, { id: person.id, name: person.name, host: person.host });
+      return done({ id: person.id, name: person.name, host: person.host });
     }
     if (area === "helper") {
       if (method === "PUT") {
@@ -242,50 +248,49 @@ export function createHost(store = new Store(config.data), canAutostart = false)
         const body = await bodyOf(request);
         helpers.change(person.id, body.model, body.limit);
       } else throw new Refused(404, "Not found.");
-      return reply(response, 200, {});
+      return done();
     }
     if (area === "setup") {
       requireHost(person);
       if (method === "POST" && id === "docker") setup.wake();
       else if (method === "POST") void setup.build();
       else await setup.check();
-      return reply(response, 200, setup.state);
+      return done(setup.state);
     }
     if (area === "share" && method === "POST") {
       requireHost(person);
       const body = await bodyOf(request);
       if (typeof body.home === "boolean") await share.setHome(body.home);
       if (typeof body.internet === "boolean") share.setInternet(body.internet);
-      return reply(response, 200, share.state);
+      return done(share.state);
     }
     if (area === "settings" && method === "PATCH") {
       requireHost(person);
       changeSettings(await bodyOf(request));
-      return reply(response, 200, {});
+      return done();
     }
     if (area === "people") {
       requireHost(person);
-      const other = Object.hasOwn(store.state.people, id) ? store.state.people[id] : undefined;
-      if (!other || other.host) throw new Refused(404, "This person is not here.");
+      const other = guestFrom(id);
       if (method !== "DELETE") throw new Refused(404, "Not found.");
       forget(other);
-      return reply(response, 200, {});
+      return done();
     }
     if (area !== "pcs") throw new Refused(404, "Not found.");
 
     if (!id && method === "POST") {
       requireHost(person);
       const { name, rules, own } = await bodyOf(request);
-      return reply(response, 200, { id: await pcs.create(cleanName(name, "My PC"), person.id, rulesFrom(rules ?? {}), own === true) });
+      return done({ id: await pcs.create(cleanName(name, "My PC"), person.id, rulesFrom(rules ?? {}), own === true) });
     }
     if (id === "open" && method === "POST") {
       requireHost(person);
-      return reply(response, 200, await pcs.open(request, person.id));
+      return done(await pcs.open(request, person.id));
     }
     if (id === "take" && method === "POST") {
       requireHost(person);
       const link = String((await bodyOf(request)).link ?? "");
-      return reply(response, 200, await (twins.isCode(link) ? twins.join(link, person.id) : handover.take(link, person.id)));
+      return done(await (twins.isCode(link) ? twins.join(link, person.id) : handover.take(link, person.id)));
     }
     const pc = requirePc(person, id);
     const owner = store.owns(person, pc);
@@ -293,52 +298,51 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     if (!action && method === "PATCH") {
       if (!owner) throw new Refused(403, "Only the person who made it can rename it.");
       pcs.rename(id, cleanName((await bodyOf(request)).name, pc.name));
-      return reply(response, 200, {});
+      return done();
     }
     if (!action && method === "DELETE") {
       if (!owner) throw new Refused(403, "Only the person who made it can delete it.");
       await pcs.remove(id);
-      return reply(response, 200, {});
+      return done();
     }
     if (action === "rules" && method === "PATCH") {
       requireHost(person);
       changeRules(pcs.get(pc.root), await bodyOf(request));
       await pcs.applyLimits(pc.root);
-      return reply(response, 200, {});
+      return done();
     }
     if (action === "restart" && method === "POST") {
       requireHost(person);
       await pcs.restart(pc.root);
-      return reply(response, 200, {});
+      return done();
     }
-    if (action === "link") requireMay(person, pc, "invite", "invite others");
-    if (action === "link" && method === "GET") return reply(response, 200, { link: share.link(pcs.get(pc.root).invite) });
-    if (action === "link" && method === "POST") {
-      requireHost(person);
-      pcs.renewInvite(id);
-      return reply(response, 200, { link: share.link(pcs.get(pc.root).invite) });
+    if (action === "link") {
+      requireMay(person, pc, "invite", "invite others");
+      if (method === "POST") {
+        requireHost(person);
+        pcs.renewInvite(id);
+      }
+      if (method === "GET" || method === "POST") return done({ link: share.link(pcs.get(pc.root).invite) });
     }
     if (action === "off" && method === "POST") {
       if (!rooms.mayStop(person, pc)) throw new Refused(403, "You can only turn it off when nobody else is in there.");
       await pcs.off(id);
-      return reply(response, 200, {});
+      return done();
     }
     if (action === "give" && method === "POST") {
       requireHost(person);
-      return reply(response, 200, { link: share.link(handover.offer(id), "give") });
+      return done({ link: share.link(handover.offer(id), "give") });
     }
     if (action === "twin") {
       requireHost(person);
-      if (method === "POST" && extra === "join") return reply(response, 200, { port: await twins.door(id), twin: pc.twin?.id });
-      if (method === "POST") return reply(response, 200, { code: await twins.offer(id) });
+      if (method === "POST" && extra === "join") return done({ port: await twins.door(id), twin: pc.twin?.id });
+      if (method === "POST") return done({ code: await twins.offer(id) });
       if (method === "DELETE") await twins.removeMember(id, extra);
-      return reply(response, 200, {});
+      return done();
     }
     if (action === "people" && method === "DELETE") {
       requireHost(person);
-      const other = Object.hasOwn(store.state.people, extra) ? store.state.people[extra]! : undefined;
-      if (!other || other.host || !other.roots.includes(pc.root)) throw new Refused(404, "This person is not here.");
-      const shared = pcs.get(pc.root).twin;
+      const other = guestFrom(extra, pc.root), shared = pcs.get(pc.root).twin;
       if (other.computer && shared?.owner === shared?.me && shared?.members.some((member) => member.key === other.computer)) await twins.removeMember(pc.root, other.computer);
       other.roots = other.roots.filter((root) => root !== pc.root);
       other.starts = other.starts?.filter((root) => root !== pc.root);
@@ -349,13 +353,13 @@ export function createHost(store = new Store(config.data), canAutostart = false)
         rooms.kick(other.id, pc.root);
         rooms.changed();
       }
-      return reply(response, 200, {});
+      return done();
     }
     if (action === "screens" && method === "DELETE") {
-      await rooms.closeScreen(id, Number(extra), person, parts[4] === undefined ? undefined : Number(parts[4]));
-      return reply(response, 200, {});
+      await rooms.closeScreen(id, Number(extra), person, last === undefined ? undefined : Number(last));
+      return done();
     }
-    if (action === "dragged" && method === "GET") return reply(response, 200, await rooms.dragged(id, Number(url.searchParams.get("screen")), person));
+    if (action === "dragged" && method === "GET") return done(await rooms.dragged(id, Number(url.searchParams.get("screen")), person));
     if (action === "dragged" && method === "POST") {
       const { to, paths } = await bodyOf(request), goal = requirePc(person, String(to));
       if (!Array.isArray(paths) || !paths.length || paths.length > 50 || !paths.every((path) => typeof path === "string" && /^[^/\0]/.test(path) && !path.split("/").includes(".."))) throw new Refused(400, "Choose a file first.");
@@ -364,7 +368,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
         requireStart(person, goal);
         for (const path of paths) await pcs.bring(id, goal.id, path);
       }
-      return reply(response, 200, {});
+      return done();
     }
     if (action === "branch") requireMay(person, pc, "copies", "make copies");
     if (action === "merge" && !owner) requireMay(person, pc, "copies", "bring copies back");
@@ -373,42 +377,41 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     if (action === "saves" && !owner) requireMay(person, pc, "copies", "go back in time");
     if (action === "on" && method === "POST") {
       await pcs.on(id, (await bodyOf(request)).anyway === true && person.host);
-      return reply(response, 200, {});
+      return done();
     }
     if (action === "branch" && method === "POST") {
       const name = cleanName((await bodyOf(request)).name, `${person.name}'s copy`);
-      return reply(response, 200, { id: await pcs.branch(id, name, person.id) });
+      return done({ id: await pcs.branch(id, name, person.id) });
     }
     if (action === "merge" && method === "GET") {
       const goal = requirePc(person, url.searchParams.get("into") ?? pc.parent ?? "");
       requireStart(person, goal);
-      return reply(response, 200, await pcs.planMerge(id, goal.id));
+      return done(await pcs.planMerge(id, goal.id));
     }
     if (action === "merge" && method === "POST") {
       const body = await bodyOf(request);
       const choices = Object.fromEntries(Object.entries(body.choices ?? {}).filter(([, v]) => ["ours", "theirs", "both"].includes(v as string))) as Record<string, MergeChoice>;
-      return reply(response, 200, await pcs.applyMerge(id, String(body.id), choices));
+      return done(await pcs.applyMerge(id, String(body.id), choices));
     }
     if (action === "saves") {
       const agent = await pcs.on(id);
       if (extra && !/^\d{1,16}$/.test(extra)) throw new Refused(400, "This moment is no longer saved.");
-      if (method === "GET" && !extra) return reply(response, 200, await agent.call({ op: "saves" }, 600_000));
-      if (method === "GET" && parts[4] === "picture") {
+      if (method === "GET" && !extra) return done(await agent.call({ op: "saves" }, 600_000));
+      if (method === "GET" && last === "picture") {
         const data = await agent.call<string | null>({ op: "picture", save: extra, person: person.id });
         if (!data) throw new Refused(404, "There is no picture.");
-        response.writeHead(200, { "content-type": "image/jpeg", "cache-control": "private, max-age=86400" }).end(Buffer.from(data, "base64"));
-        return;
+        return void response.writeHead(200, { "content-type": "image/jpeg", "cache-control": "private, max-age=86400" }).end(Buffer.from(data, "base64"));
       }
-      if (method === "GET") return reply(response, 200, await agent.call({ op: "preview", save: extra }, 120_000));
+      if (method === "GET") return done(await agent.call({ op: "preview", save: extra }, 120_000));
       const label = cleanName((await bodyOf(request)).label, "Saved by hand");
-      if (method === "POST") return reply(response, 200, extra ? await pcs.goBack(id, extra, label) : { id: await agent.call({ op: "save", label }, 600_000) });
+      if (method === "POST") return done(extra ? await pcs.goBack(id, extra, label) : { id: await agent.call({ op: "save", label }, 600_000) });
     }
     if (action === "programs") {
       const agent = await pcs.on(id);
-      if (method === "GET") return reply(response, 200, await agent.call({ op: "installed" }));
+      if (method === "GET") return done(await agent.call({ op: "installed" }));
       const names = (await bodyOf(request)).packages;
       if (!Array.isArray(names) || !names.length || names.length > 20) throw new Refused(400, "Choose a program first.");
-      return reply(response, 200, await agent.call({ op: "install", packages: names.map(String), desktop: true }, 1_800_000));
+      return done(await agent.call({ op: "install", packages: names.map(String), desktop: true }, 1_800_000));
     }
     if (action === "helper") {
       if (method === "POST") {
@@ -418,10 +421,10 @@ export function createHost(store = new Store(config.data), canAutostart = false)
       }
       else if (method === "DELETE") helpers.stop(person.id);
       else throw new Refused(404, "Not found.");
-      return reply(response, 200, {});
+      return done();
     }
     if (action === "files" && method === "GET") {
-      return reply(response, 200, await (await pcs.on(id)).call({ op: "list", path: url.searchParams.get("path") ?? "" }));
+      return done(await (await pcs.on(id)).call({ op: "list", path: url.searchParams.get("path") ?? "" }));
     }
     if (action === "incoming") {
       const name = `${person.id}/${extra}`, folder = url.searchParams.get("folder") ?? "";
@@ -430,7 +433,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
         if (folder.includes("\0")) throw new Refused(400, "Choose a folder first.");
         await incoming.take(name, id, { folder, at: numberFrom(url.searchParams.get("at"), 0, config.uploadLimit), total: numberFrom(url.searchParams.get("total"), 1, config.uploadLimit) }, request);
       } else throw new Refused(404, "Not found.");
-      return reply(response, 200, {});
+      return done();
     }
     if (action === "file") {
       const path = url.searchParams.get("path") ?? "";
@@ -467,12 +470,10 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     try {
       if (url.pathname === "/host") {
         if (!same(url.searchParams.get("key") ?? "", store.state.hostKey)) throw new Refused(403, "This host link is not valid.");
-        if (!personOf(request)?.host) {
-          signIn(response, request, store.addPerson("Host", true).cookie);
-        }
+        if (!personOf(request)?.host) signIn(response, request, store.addPerson("Host", true).cookie);
         response.writeHead(303, { Location: "/" }).end();
       } else if (url.pathname.startsWith("/twin/")) {
-        response.writeHead(302, { Location: `/pc/${twins.localId(url.pathname.slice(6)) ?? ""}${url.search}` }).end();
+        response.writeHead(302, { Location: `/pc/${twins.local(url.pathname.slice(6))?.id ?? ""}${url.search}` }).end();
       } else if (url.pathname.startsWith("/api/")) await api(request, response, url);
       else if (request.method === "GET") sendPage(url.pathname, response);
       else response.writeHead(405).end();

@@ -8,7 +8,7 @@ import type { Twin } from "../../shared/protocol.ts";
 import type { Agent } from "./agent.ts";
 import { finished, start } from "./docker.ts";
 import type { Peers } from "./peers.ts";
-import { cleanName, container, SHARED, type Pcs } from "./pcs.ts";
+import { cleanName, container, type Pcs } from "./pcs.ts";
 import type { Channel } from "./pipe.ts";
 import { same, secret, shortId, type Store, type StoredPc, type StoredPerson } from "./store.ts";
 
@@ -86,13 +86,21 @@ export class Twins {
     return Object.values(this.store.state.pcs).filter((pc) => pc.twin);
   }
 
+  local(twin: unknown) {
+    return this.all().find((pc) => pc.twin!.id === twin);
+  }
+
   private find(id: unknown, key: string) {
-    const pc = this.all().find((pc) => pc.twin!.id === id);
-    return pc && this.others(pc).some((member) => member.key === key) ? pc : undefined;
+    const pc = this.local(id);
+    return pc && this.shares(pc, key) ? pc : undefined;
   }
 
   private others(pc: StoredPc) {
     return pc.twin!.members.filter((member) => member.key !== pc.twin!.me);
+  }
+
+  private shares(pc: StoredPc, key: string) {
+    return this.others(pc).some((member) => member.key === key);
   }
 
   private nameOf(pc: StoredPc, key: string) {
@@ -104,12 +112,11 @@ export class Twins {
   }
 
   private say(only?: string) {
-    const twins = (key: string) => this.all().filter((pc) => this.others(pc).some((member) => member.key === key))
-      .map((pc) => ({ id: pc.twin!.id, on: this.isOn(pc), book: pc.twin!.book, top: pc.twin!.top, name: pc.name }));
     const keys = only ? [only] : [...new Set(this.peers.friends().map((friend) => friend.key))];
     void this.peers.tell();
     return Promise.allSettled(keys.filter((key) => this.peers.online(key)).map(async (key) => {
-      const list = twins(key), text = JSON.stringify(list);
+      const list = this.all().filter((pc) => this.shares(pc, key)).map((pc) => ({ id: pc.twin!.id, on: this.isOn(pc), book: pc.twin!.book, top: pc.twin!.top, name: pc.name }));
+      const text = JSON.stringify(list);
       if (!only && this.sent.get(key) === text) return;
       this.sent.set(key, text);
       const { seen } = await this.peers.ask<{ seen: Record<string, { book: string; top: number }> }>(key, { op: "state", version: VERSION, twins: list });
@@ -139,9 +146,9 @@ export class Twins {
 
   view(pc: StoredPc): Twin | null {
     if (!pc.twin) return null;
-    const { owner, me, at, first } = pc.twin;
+    const { owner, me, at, first, beside = [] } = pc.twin;
     return {
-      mine: owner === me, busy: this.busy.get(pc.id) ?? "", at, first: first === true, beside: pc.twin.beside ?? [], problem: this.trouble.get(pc.id) ?? "",
+      mine: owner === me, busy: this.busy.get(pc.id) ?? "", at, first: first === true, beside, problem: this.trouble.get(pc.id) ?? "",
       others: this.others(pc).map(({ key, name }) => ({ key, name, online: this.peers.online(key), on: this.known.get(key)?.get(pc.twin!.id)?.on === true })),
     };
   }
@@ -176,11 +183,12 @@ export class Twins {
     const data = Buffer.from(CODE.exec(text.trim())?.[1] ?? "", "base64url");
     if (data.length !== 80) throw new Error("This code is not complete. Copy it again.");
     const key = data.subarray(0, 32).toString("hex"), twin = data.subarray(32, 64).toString("hex"), token = data.subarray(64).toString("hex");
-    const known = this.all().find((pc) => pc.twin!.id === twin);
+    const known = this.local(twin);
     if (known) return { id: known.id, failed: [] };
     const me = await this.peers.key();
     if (me === key) throw new Error("This code is for the other person. This PC is already on this computer.");
     if (!(await this.peers.reach({ key, twin }))) throw new Error("The other computer cannot be reached. Is Cloud-PC open there? If it is, turn on the internet link and try again.");
+    const image = this.pcs.image();
     this.joining.add(twin);
     const answer = await this.peers.ask(key, { op: "pair", version: VERSION, twin, token, name: this.name() }).catch((problem) => {
       this.joining.delete(twin);
@@ -188,7 +196,7 @@ export class Twins {
     });
     const id = shortId();
     this.pcs.add({
-      id, name: cleanName(answer.name, "Shared PC"), root: id, parent: null, image: this.pcs.newest(), token: secret(), invite: secret(), createdBy: by, createdAt: Date.now(),
+      id, name: cleanName(answer.name, "Shared PC"), root: id, parent: null, image, token: secret(), invite: secret(), createdBy: by, createdAt: Date.now(),
       twin: { id: twin, owner: key, me, members: answer.members, seen: {}, book: "", top: 0, at: 0, first: true },
     });
     this.joining.delete(twin);
@@ -202,11 +210,15 @@ export class Twins {
     if (!pc.twin || pc.twin.owner !== pc.twin.me) throw new Error("Only the person who shared this PC can do that.");
     await this.peers.ask(key, { op: "gone", twin: pc.twin.id }, 5000).catch(() => {});
     this.without(pc, key);
-    for (const other of this.others(pc)) void this.peers.ask(other.key, { op: "members", twin: pc.twin.id, members: pc.twin.members }).catch(() => {});
+    this.tellMembers(pc);
+  }
+
+  private tellMembers(pc: StoredPc, except?: string) {
+    for (const { key } of this.others(pc)) if (key !== except) void this.peers.ask(key, { op: "members", twin: pc.twin!.id, members: pc.twin!.members }).catch(() => {});
   }
 
   removePerson(person: StoredPerson) {
-    if (person.computer) for (const pc of this.all()) if (pc.twin!.owner === pc.twin!.me && this.others(pc).some((member) => member.key === person.computer)) void this.removeMember(pc.id, person.computer).catch(() => {});
+    if (person.computer) for (const pc of this.all()) if (pc.twin!.owner === pc.twin!.me && this.shares(pc, person.computer)) void this.removeMember(pc.id, person.computer).catch(() => {});
   }
 
   private without(pc: StoredPc, key: string) {
@@ -214,7 +226,11 @@ export class Twins {
     delete pc.twin!.seen[key];
     this.known.get(key)?.delete(pc.twin!.id);
     for (const person of Object.values(this.store.state.people)) if (person.computer === key) person.roots = person.roots.filter((root) => root !== pc.id);
-    if (!this.peers.friends().some((friend) => friend.key === key)) this.peers.drop(key);
+    this.cutOff([key]);
+  }
+
+  private cutOff(keys: string[]) {
+    for (const key of keys) if (!this.all().some((pc) => this.shares(pc, key))) this.peers.drop(key);
     this.store.save();
     this.nudge();
     this.onChange();
@@ -224,11 +240,8 @@ export class Twins {
     const keys = this.others(pc).map((member) => member.key);
     delete pc.twin;
     this.offers.delete(pc.id);
-    this.set(pc, "");
-    for (const key of keys) if (!this.peers.friends().some((friend) => friend.key === key)) this.peers.drop(key);
-    this.store.save();
-    this.nudge();
-    this.onChange();
+    this.busy.delete(pc.id);
+    this.cutOff(keys);
   }
 
   private async leave(pc: StoredPc) {
@@ -252,12 +265,12 @@ export class Twins {
     if (m.op !== "web") channel.resume();
     if (m.version !== undefined && m.version !== VERSION) throw new Error("Both computers need the same version of Cloud-PC.");
     if (m.op === "pair") {
-      const pc = this.all().find((pc) => pc.twin!.id === m.twin), offer = pc && this.offers.get(pc.id);
+      const pc = this.local(m.twin), offer = pc && this.offers.get(pc.id);
       if (!pc || !offer || offer.until < Date.now() || !same(offer.token, String(m.token))) throw new Error("This code no longer works. Ask for a new one.");
       this.offers.delete(pc.id);
       pc.twin!.members = [...pc.twin!.members.filter((member) => member.key !== key), { key, name: cleanName(m.name, "Friend") }];
       this.personFor(pc, key);
-      for (const other of this.others(pc)) if (other.key !== key) void this.peers.ask(other.key, { op: "members", twin: pc.twin!.id, members: pc.twin!.members }).catch(() => {});
+      this.tellMembers(pc, key);
       this.onChange();
       tell({ name: pc.name, members: pc.twin!.members });
       return void this.say(key);
@@ -266,7 +279,7 @@ export class Twins {
       const list = (Array.isArray(m.twins) ? m.twins : []) as PeerTwin[];
       this.known.set(key, new Map(list.map((twin) => [twin.id, twin])));
       const gone = list.map((twin) => twin.id).filter((id) => !this.find(id, key) && !this.joining.has(id));
-      tell({ seen: Object.fromEntries(this.all().filter((pc) => this.find(pc.twin!.id, key)).map((pc) => [pc.twin!.id, pc.twin!.seen[key]])) });
+      tell({ seen: Object.fromEntries(this.all().filter((pc) => this.shares(pc, key)).map((pc) => [pc.twin!.id, pc.twin!.seen[key]])) });
       for (const id of gone) void this.peers.ask(key, { op: "gone", twin: id }).catch(() => {});
       for (const twin of list) {
         const pc = this.find(twin.id, key);
@@ -279,10 +292,7 @@ export class Twins {
     }
     const pc = this.find(m.twin, key);
     if (!pc) throw new Error("This PC is no longer shared with you.");
-    if (m.op === "claim") {
-      const mine = this.isOn(pc);
-      return tell({ on: mine });
-    }
+    if (m.op === "claim") return tell({ on: this.isOn(pc) });
     if (m.op === "gone") {
       if (key === pc.twin!.owner) this.alone(pc);
       else if (pc.twin!.owner === pc.twin!.me) await this.removeMember(pc.id, key);
@@ -325,8 +335,7 @@ export class Twins {
 
   private async scan(pc: StoredPc, using?: Agent) {
     const agent = using ?? (await this.pcs.quiet(pc.id));
-    const diff = await this.pcs.touched(pc.id);
-    const paths = diff.split("\n").filter((line) => SHARED.test(line)).map((line) => line.slice(2));
+    const paths = await this.pcs.touched(pc.id);
     const { book, top } = await agent.call<{ book: string; top: number }>({ op: "scan", paths }, 600_000);
     if (!pc.twin || (pc.twin.book === book && pc.twin.top === top)) return;
     Object.assign(pc.twin, { book, top });
@@ -343,7 +352,11 @@ export class Twins {
     return !!theirs?.book && (theirs.book !== seen?.book || theirs.top !== seen.top);
   }
 
-  pull(pc: StoredPc, key: string) {
+  private pullLater(pc: StoredPc, key: string) {
+    this.later.set(pc.id, setTimeout(() => void this.pull(pc, key).catch(() => {}), AGAIN).unref());
+  }
+
+  private pull(pc: StoredPc, key: string) {
     return this.queue(pc, async () => {
       if (!pc.twin || !this.peers.online(key) || !this.behind(pc, key)) return;
       clearTimeout(this.later.get(pc.id));
@@ -354,7 +367,7 @@ export class Twins {
         this.trouble.delete(pc.id);
       } catch (problem) {
         if (pc.twin) this.trouble.set(pc.id, (problem as Error).message.split("\n")[0]!);
-        this.later.set(pc.id, setTimeout(() => void this.pull(pc, key).catch(() => {}), AGAIN).unref());
+        this.pullLater(pc, key);
         throw problem;
       } finally {
         free();
@@ -416,7 +429,7 @@ export class Twins {
     await this.scan(pc, agent);
     if (beside.length) twin.beside = [...new Set([...(twin.beside ?? []), ...beside])].slice(-20);
     if (skipped) {
-      this.later.set(pc.id, setTimeout(() => void this.pull(pc, key).catch(() => {}), AGAIN).unref());
+      this.pullLater(pc, key);
       return this.store.save();
     }
     twin.seen[key] = { book, top };
@@ -519,10 +532,6 @@ export class Twins {
     await new Promise<void>((done, fail) => server.once("error", fail).listen(0, "127.0.0.1", done));
     this.doors.set(place, server);
     return (server.address() as AddressInfo).port;
-  }
-
-  localId(twin: string) {
-    return this.all().find((pc) => pc.twin!.id === twin)?.id;
   }
 
   private shut(place: string) {

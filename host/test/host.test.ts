@@ -2,11 +2,11 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { frame, Splitter } from "../src/agent.ts";
+import { Agent, frame, Splitter } from "../src/agent.ts";
 import { cleanName } from "../src/pcs.ts";
 import { createHost } from "../src/server.ts";
 import { Store, type StoredPc } from "../src/store.ts";
@@ -170,4 +170,17 @@ test("messages from the PC are put together from any pieces", () => {
   for (const byte of all) splitter.push(Buffer.from([byte]));
   splitter.push(all);
   assert.deepEqual(seen, ['0/0/{"a":1}', "1/3/video", '0/0/{"a":1}', "1/3/video"]);
+});
+
+test("nonsense from inside a PC only ends its connection", async () => {
+  for (const nonsense of [Buffer.from([0, 0, 0, 2, 0, 0, 123, 123]), frame(null as any), Buffer.from([255, 255, 255, 255, 0, 0])]) {
+    const pc = createServer((socket) => socket.on("error", () => {}).once("data", () => {
+      socket.write(frame({ op: "ready", version: 1 }));
+      setTimeout(() => socket.write(nonsense), 20);
+    })).listen(0, "127.0.0.1");
+    await new Promise((done) => pc.once("listening", done));
+    const agent = await Agent.open((pc.address() as AddressInfo).port, "token", 1000);
+    await new Promise<void>((done) => agent.once("closed", done));
+    pc.close();
+  }
 });

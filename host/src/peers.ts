@@ -2,7 +2,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import type { Duplex } from "node:stream";
 import type DHT from "hyperdht";
-import type { KeyPair, Listener, Secure } from "hyperdht";
+import type { KeyPair, Secure } from "hyperdht";
 import { createWebSocketStream, WebSocket } from "ws";
 import { Channel, Pipe } from "./pipe.ts";
 
@@ -49,7 +49,6 @@ export class Peers {
   private trying = new Set<string>();
   private node: DHT | null = null;
   private Node: typeof DHT | null = null;
-  private listener: Listener | null = null;
   private keys: KeyPair | null = null;
   private starting: Promise<void> | null = null;
   private timers: NodeJS.Timeout[] = [];
@@ -75,10 +74,10 @@ export class Peers {
     this.told = "";
     this.keys = this.Node.keyPair(Buffer.from(this.seed(), "hex"));
     this.node = new this.Node(this.bootstrap ? { bootstrap: this.bootstrap } : {});
-    this.listener = this.node.createServer({ firewall: (key) => !this.knows(key.toString("hex")) }, (secure) => void this.accept(secure, false));
+    const listener = this.node.createServer({ firewall: (key) => !this.knows(key.toString("hex")) }, (secure) => void this.accept(secure, false));
     this.timers.push(setInterval(() => this.look(), RETRY), setInterval(() => (this.told = ""), REPEAT));
     for (const timer of this.timers) timer.unref();
-    await this.listener.listen(this.keys);
+    await listener.listen(this.keys);
     this.look();
   }
 
@@ -140,7 +139,7 @@ export class Peers {
     const opened = await secure.opened.catch(() => false);
     clearTimeout(timer);
     const key = opened ? secure.remotePublicKey.toString("hex") : "";
-    if (!opened || secure.destroyed || (expected && key !== expected) || !this.knows(key) && !expected) return (secure.destroy(), false);
+    if (!opened || secure.destroyed || (expected ? key !== expected : !this.knows(key))) return (secure.destroy(), false);
     secure.setKeepAlive(BEAT);
     secure.setTimeout(SILENCE);
     const link: Link = { secure, pipe: new Pipe(secure, first) }, old = this.links.get(key);

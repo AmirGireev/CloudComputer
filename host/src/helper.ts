@@ -1,4 +1,5 @@
 // Lets an AI work on its own screen of a PC or next to the person on theirs, paid with the key of the person who asked.
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Helper, HelperNote, HelperProvider } from "../../shared/protocol.ts";
 import type { Agent } from "./agent.ts";
 import { costOf, SCREEN, type Brain, type Call, type Model, type Provider, type Result } from "./ai/brain.ts";
@@ -41,6 +42,7 @@ export interface Desk {
 
 export const helperOf = (person: string) => `ai-${person}`;
 export const ownPcOf = (person: string) => `pc-${person}`;
+const pause = (time: number, signal: AbortSignal) => sleep(time, undefined, { signal });
 
 function explain(problem: any, { name, maker }: Provider) {
   const status = problem?.status as number | undefined, text = String(problem?.message ?? problem);
@@ -68,9 +70,9 @@ export class Helpers {
   onChange = () => {};
   private accounts = new Map<string, Account>();
   private readonly desk: Desk;
-  private readonly addresses: Partial<Record<HelperProvider, string | undefined>>;
+  private readonly addresses: Partial<Record<HelperProvider, string>>;
 
-  constructor(desk: Desk, addresses: Partial<Record<HelperProvider, string | undefined>> = {}) {
+  constructor(desk: Desk, addresses: Partial<Record<HelperProvider, string>> = {}) {
     this.desk = desk;
     this.addresses = addresses;
   }
@@ -249,12 +251,4 @@ export class Helpers {
     }
     return results;
   }
-}
-
-function pause(time: number, signal: AbortSignal) {
-  return new Promise<void>((done, fail) => {
-    const stop = () => (clearTimeout(timer), fail(signal.reason));
-    const timer = setTimeout(() => (signal.removeEventListener("abort", stop), done()), time);
-    signal.addEventListener("abort", stop, { once: true });
-  });
 }

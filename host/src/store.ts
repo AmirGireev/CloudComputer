@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Rules, Settings } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
 
-export interface StoredTwin {
+interface StoredTwin {
   id: string;
   owner: string;
   me: string;
@@ -67,10 +67,10 @@ interface OldState {
 export const MOST_PEOPLE = 8;
 export const MOST_SCREENS = 4;
 export const MOST_COPIES = 8;
-export const COLORS = ["#d9452b", "#1f6fd1", "#1c8a55", "#b3427f", "#c77a00", "#6a51c9", "#0f8593", "#7d5a3c"];
+const COLORS = ["#d9452b", "#1f6fd1", "#1c8a55", "#b3427f", "#c77a00", "#6a51c9", "#0f8593", "#7d5a3c"];
 export const secret = () => randomBytes(24).toString("base64url");
 export const shortId = () => randomBytes(5).toString("hex");
-export const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 export const same = (a: string, b: string) => timingSafeEqual(Buffer.from(hash(a)), Buffer.from(hash(b)));
 
 export class Store {

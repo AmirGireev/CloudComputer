@@ -45,10 +45,10 @@ export async function pipeInto(args: string[], source: Readable) {
   await Promise.all([pipeline(source, child.stdin), finished(child)]);
 }
 
-export async function pipeOut(args: string[], target: Writable) {
+export async function pipeOut(args: string[], target: Writable, input?: string, allowed = [0]) {
   const child = start(args);
-  child.stdin.end();
-  await Promise.all([pipeline(child.stdout, target), finished(child)]);
+  child.stdin.end(input);
+  await Promise.all([pipeline(child.stdout, target), finished(child, allowed)]);
 }
 
 export async function pipeBetween(from: string[], input: string, to: string[], allowed = [0]) {

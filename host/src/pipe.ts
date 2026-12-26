@@ -14,7 +14,7 @@ export class Channel extends Duplex {
   private readonly number: number;
 
   constructor(pipe: Pipe, number: number, about: any) {
-    super({ allowHalfOpen: true, emitClose: true });
+    super();
     this.line = pipe;
     this.number = number;
     this.about = about;
@@ -22,8 +22,8 @@ export class Channel extends Duplex {
     this.on("error", () => {});
   }
 
-  _write(data: Buffer | string, encoding: BufferEncoding, done: (problem?: Error | null) => void) {
-    this.waiting = { data: Buffer.isBuffer(data) ? data : Buffer.from(data, encoding), done };
+  _write(data: Buffer, _encoding: BufferEncoding, done: (problem?: Error | null) => void) {
+    this.waiting = { data, done };
     this.line.pump();
   }
 

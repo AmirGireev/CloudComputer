@@ -8,8 +8,8 @@ import { config } from "./config.ts";
 import { docker, dockerFolder, finished, start } from "./docker.ts";
 
 export const NETWORK = "cloudpc";
-export const CARD = ["--device", "/dev/dxg", "-v", "/usr/lib/wsl:/usr/lib/wsl:ro"];
-export const NVIDIA = ["--gpus", "all", "-e", "NVIDIA_DRIVER_CAPABILITIES=all"];
+const CARD = ["--device", "/dev/dxg", "-v", "/usr/lib/wsl:/usr/lib/wsl:ro"];
+const NVIDIA = ["--gpus", "all", "-e", "NVIDIA_DRIVER_CAPABILITIES=all"];
 const WAKE_TIME = 180_000;
 const PRIVATE_NETWORKS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10"];
 

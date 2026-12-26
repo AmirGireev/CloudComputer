@@ -22,11 +22,7 @@ export class Handover {
     return token;
   }
 
-  check(token: string) {
-    this.find(token);
-  }
-
-  private find(token: string) {
+  find(token: string) {
     const found = [...this.offers].find(([, offer]) => offer.until > Date.now() && same(offer.token, token));
     if (!found) throw new Error(GONE);
     return { id: found[0], offer: found[1] };

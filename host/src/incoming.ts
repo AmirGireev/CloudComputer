@@ -1,5 +1,6 @@
 // Passes files that arrive for a PC as one packed stream, cut into pieces, on to the program inside it.
 import { once } from "node:events";
+import type { Socket } from "node:net";
 import type { Readable } from "node:stream";
 import type { Pcs } from "./pcs.ts";
 
@@ -9,15 +10,9 @@ interface Job {
   pc: string;
   got: number;
   total: number;
-  socket: NodeJS.WritableStream & { destroy(): void };
+  socket: Socket;
   done: Promise<void>;
   timer?: NodeJS.Timeout;
-}
-
-export interface Piece {
-  folder: string;
-  at: number;
-  total: number;
 }
 
 export class Incoming {
@@ -28,7 +23,7 @@ export class Incoming {
     this.pcs = pcs;
   }
 
-  async take(name: string, pc: string, { folder, at, total }: Piece, source: Readable) {
+  async take(name: string, pc: string, { folder, at, total }: { folder: string; at: number; total: number }, source: Readable) {
     const agent = await this.pcs.on(pc);
     if (at === 0 && !this.jobs.has(name)) this.jobs.set(name, { pc, got: 0, total, ...agent.unpack(folder) });
     const job = this.jobs.get(name);
