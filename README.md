@@ -1,124 +1,34 @@
 # Cloud-PC
 
-A real Linux computer for teams that write code together, opened through a link.
+Cloud-PC is a real Linux computer that a whole team opens with a link. Everyone gets their own screen, or you work together on the same one.
 
-Everyone gets their own screen on the same machine, or works together on one screen with their own mouse pointer. Anyone can try something in a copy of the whole PC and bring the changes back.
+**Built with:** Electron, React, TypeScript, Node.js, Python, Docker
 
-![Two people work on a web shop on one shared screen](docs/screenshot.jpg)
+## 1. Working on one screen
+
+Everyone has their own mouse pointer and can type at the same time.
+
+<img src="media/cloudpc-together.gif" alt="One person writes code while another tests the web shop on the same screen" width="100%">
+
+## 2. A screen for everyone
+
+Up to eight people each get their own desktop, with the same files and programs. One click switches to the screen of someone else.
+
+<img src="media/cloudpc-screens.gif" alt="Switching between the screens of four people" width="100%">
+
+## 3. Trying things in a copy
+
+Copy the whole PC to try something out. Merging shows which files changed and only asks when both sides edited the same place.
+
+<img src="media/cloudpc-copy.gif" alt="Merging a new shop design from a copy back into the main PC" width="100%">
 
 ## Start
 
-**Windows app:** run `Cloud-PC-Setup.exe` from the [latest release](https://github.com/AmirGireev/CloudComputer/releases/latest). It opens in its own window, starts [Docker Desktop](https://www.docker.com/products/docker-desktop/) for you, or shows where to get it. The first time, click **Set up Linux**. It downloads about 1.8 GB once, needs about 7 GB of space and takes 10 to 30 minutes, longest if Docker stores its data on a hard disk.
-
-Close the window and the PCs keep running. Open or quit Cloud-PC with its symbol next to the clock.
-
-**From the source, on any system:** you need Docker and [Node.js](https://nodejs.org) 24 or newer. The page opens in your browser. On Windows, `start.cmd` does both steps.
+Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and run `Cloud-PC-Setup.exe` from the [latest release](https://github.com/AmirGireev/CloudComputer/releases/latest). Or start it from the source with [Node.js](https://nodejs.org) 24 or newer:
 
 ```
 npm install
 npm start
 ```
 
-## What you can do
-
-- **Own screens.** Up to 8 people per PC, each with their own desktop, on the same files and programs.
-- **One screen together.** Click someone's screen at the bottom. Two people can type into two windows at the same time.
-- **Try things in a copy.** A copy has all files and programs. Bringing it back explains in plain words what is different: the sentences that changed in a document, the cells in a table, both versions of a picture, new programs by name. It only asks when both sides changed the same place. You can decide for each file or for all at once. Settings and logs of programs stay as they are. Two copies can be merged with each other too, and every merge can be undone.
-- **Go back in time.** The PC saves itself every 5 minutes when something changed. **History** shows the moments with a picture and what would change. Going back can be undone as well.
-- **More screens.** **Add screen** gives you up to four. They lie on one pile at the bottom, point at it to choose. **Others can only watch** counts for one screen at a time. The whole row can be folded away.
-- **Your own computer as a screen.** **My own PC** shows your real computer, or one window of it, to the others on the PC. At first they only watch. From the Windows app you can let single people use your mouse and keyboard, and one click ends it. Everyone's pointer is visible on it. In a normal browser others can only watch.
-- **A Windows PC as a Cloud-PC.** In the Windows app, **New PC** also offers **This Windows PC**. Friends join it by link, without Docker, Linux or extra memory. It has no copies, no history and no separate screens.
-- **Watch and work side by side.** Drag any screen out of the bottom row. It becomes a small live window, or a window of its own for your second monitor.
-- **Phone.** The same link works on a phone, with its own layout and keyboard.
-- **Tools for coding.** VS Code, Node.js, Python, Git, the GitHub command line and SSH are installed, with [ArtCraft](https://getartcraft.com) programs for documents, spreadsheets, slides and PDF files. Chrome, VLC and a program for ZIP, RAR and 7z are installed too. Firefox, Java, C and C++, Go, Rust, PHP and more are one click away, and so are the apps of Claude and ChatGPT. Gemini has no Linux app, so it opens in a Chrome window of its own.
-- **Your own dock.** Right click a program to pin it or to take it off the dock, and drag the icons into your order. A right click on the clock moves the dock to another side or changes its size, and its small arrow folds it away.
-- **Find everything.** The magnifying glass at the bottom searches all installed programs and your files.
-- **Files.** Upload and download files or whole folders, or drag them in. Cloud-PC asks before it copies, and you can cancel and keep working meanwhile. Drag a file from the desktop of the PC out of the picture to save it on your computer, or onto another screen in the row.
-- **Graphics card.** If the computer of the host has a suitable card, the host can switch on **Use it for games and 3D** for a PC. Browser games and 3D pages run smoothly then. The card can also send the picture, which takes work off the processor.
-- **Work without the host.** Under **Invite** the host can allow people to turn a PC on. The host's computer and Cloud-PC still have to run, so there is a setting to start it with Windows.
-- **One PC on several computers.** Give a friend a one-time code, and the PC is on their computer too. Either of you can start it, even when the other computer is off.
-- **Hand it over.** A one-time link moves a whole PC to someone else's Cloud-PC. Or save it as a file and open that somewhere else.
-- **Settings for each PC.** The host can remove people and decides how many people it has, how many screens each guest may open and how many copies there may be (both down to none), how much memory and processor it may use, and whether guests may add programs, invite others or turn it on. All of it can be set when the PC is created.
-
-## Ask an AI
-
-Claude, ChatGPT or Gemini can do a task in the PC, on its own screen that everyone can watch. Tick **Work on my screen** and it works on yours, with its own mouse pointer. Each person uses their own key from [Anthropic](https://platform.claude.com/settings/keys), [OpenAI](https://platform.openai.com/api-keys) or [Google](https://aistudio.google.com/apikey) and pays that company for it.
-
-- The key stays in the memory of the host program. It is never written to disk, never gets into the shared PC and is gone when Cloud-PC closes. The person who runs Cloud-PC could still read it, so use it only on a host you trust.
-- You see the approximate cost, set a limit (50 cents by default) and can stop the AI at any time.
-- Each AI starts with its cheap model. A stronger one can be chosen.
-- It asks before steps that the provider marks as risky.
-- Guests on the home network cannot enter a key, because that connection is not encrypted.
-
-## Who can reach it
-
-Nobody but your own computer, until you change it under **Invite**.
-
-| Setting | Who can join | Notes |
-| --- | --- | --- |
-| Off | This computer | |
-| My home network | Devices on the same Wi-Fi with the link | Plain http, so no sound and a simpler picture |
-| The internet | Anyone with the link | Temporary Cloudflare address, starts only when you turn it on |
-
-A shared PC cannot reach your files, your computer or your home network, only the internet. The one exception is **My own PC**: whoever you allow to control your whole screen there can do what you can do on it, until you stop. Everyone with the link has full rights inside the shared PC, so send it only to people you trust, and do not sign in to important accounts there. Guests can fill your disk or use your internet connection.
-
-## One PC on several computers
-
-The code from **Use on several computers** works once. It is valid for two days while your Cloud-PC is open. After that both computers find each other on their own.
-
-- The PC runs on one computer at a time. Whoever comes second joins there.
-- Changes are sent every few minutes while both computers are on, and once more when the PC is turned off.
-- If the other computer has changes that yours did not get, Cloud-PC warns you. You can wait, work in a copy or start anyway. When both changed the same file, both versions are kept.
-- Copies and browser logins stay on the computer where they were made. Guests use the link of the computer where the PC is running.
-- You can take it back at any time. Your friend keeps what they already have.
-
-The connection is direct and encrypted, without an account. The computers find each other through the public [HyperDHT](https://github.com/holepunchto/hyperdht) network, which sees their internet addresses but not the content. Some routers do not allow a direct connection. Turn on **The internet** under **Invite** then, and it is used as a detour.
-
-## How it works
-
-```
-browser  <-- video, sound, input -->  host (Node.js)  <-->  agent in each PC (Python, Docker)
-```
-
-- `app/` is the Windows app (Electron). It runs the host and shows the page.
-- `web/` is the page (React). It decodes H.264 with WebCodecs and falls back to JPEG pictures.
-- `host/` serves the page, checks who may do what, controls Docker and talks to the AI services.
-- `image/` is the Linux desktop (Debian, Xfce). `image/agent/` runs one virtual screen per person, streams it and keeps everybody's keyboard focus apart.
-- `image/agent/look/desktop.so` is built from `desktop.c` next to it, because the PCs have no compiler. It needs GTK 3 on Debian: `gcc -shared -fPIC -O2 -s desktop.c -o desktop.so $(pkg-config --cflags --libs gtk+-3.0 gio-unix-2.0) -ldl`.
-- `site/` is the website with the download.
-- A copy is a Docker commit. Bringing it back compares each file with the state before the copy, like Git does.
-- The history keeps each version of a file once, for up to 14 days and 5 GB. It covers the home folder and programs, but not browser logins, settings of programs or files over 512 MB.
-
-`data/` (in the Windows app: `%APPDATA%\Cloud-PC\data`) holds the people and PCs of this computer, including access keys. Never share or commit it. The files inside the PCs are stored by Docker.
-
-Chrome runs with its own sandbox. `image/seccomp.json` allows the one thing it needs for that and otherwise matches the default rules of Docker. VS Code runs without its own sandbox, because the container around the PC already separates it from your computer.
-
-Change the ports with `CLOUDPC_PORT` and `CLOUDPC_HOME_PORT`. Set `CLOUDPC_OPEN=0` to not open the browser.
-
-## Build the Windows app
-
-```
-npm run app
-npm run installer
-```
-
-`app` starts it from the source, `installer` writes `release/Cloud-PC-Setup.exe`. The installer is not signed, so Windows warns before it runs.
-
-## Tests
-
-```
-npm run check
-npm test
-npm run test:agent
-npm run test:live
-```
-
-`test:live` needs Docker and the finished setup. It creates its own PCs with simulated people, runs one PC on two installations and deletes everything afterwards.
-
-## Limits
-
-- Linux only, Windows programs do not run.
-- Without the graphics card, 3D games and long HD videos are slow. The switch needs Docker Desktop on Windows and was tested with an NVIDIA card.
-- The PC is only reachable while a computer that has it is on and Cloud-PC runs.
-- Everyone who opens VS Code needs about 1 GB of memory.
-- PCs made with an older version keep their programs and icons. New programs can be added with one click.
+All features, limits and how it works: [Guide](docs/guide.md)
