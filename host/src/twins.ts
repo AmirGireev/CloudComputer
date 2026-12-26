@@ -180,7 +180,7 @@ export class Twins {
     if (known) return { id: known.id, failed: [] };
     const me = await this.peers.key();
     if (me === key) throw new Error("This code is for the other person. This PC is already on this computer.");
-    if (!(await this.peers.reach({ key, twin }))) throw new Error("The other computer cannot be reached. Cloud-PC has to be open there. If it is, one of you can turn on the internet link and you try again.");
+    if (!(await this.peers.reach({ key, twin }))) throw new Error("The other computer cannot be reached. Is Cloud-PC open there? If it is, turn on the internet link and try again.");
     this.joining.add(twin);
     const answer = await this.peers.ask(key, { op: "pair", version: VERSION, twin, token, name: this.name() }).catch((problem) => {
       this.joining.delete(twin);
@@ -436,7 +436,7 @@ export class Twins {
         if (!anyway) throw new Stale(`The newest changes from ${name} did not arrive: ${problem.message}`);
       });
     }
-    if (pc.twin.first) throw new Error(`${pc.name} is still being copied to this computer. That has to finish once before it can start here.`);
+    if (pc.twin.first) throw new Error(`${pc.name} is still being copied to this computer.`);
     if (anyway) return;
     const away = others.filter((other) => !this.peers.online(other.key));
     const notes = await Promise.all(away.map(async (other) => ({ ...other, note: await this.peers.read({ key: other.key, twin: pc.twin!.id }).catch(() => null) })));

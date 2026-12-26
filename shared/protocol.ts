@@ -29,6 +29,14 @@ export interface ScreenInfo {
   own?: { title: string; steer: boolean; allowed: string[] };
 }
 
+export interface Pointer {
+  id: string;
+  name: string;
+  color: string;
+  x: number;
+  y: number;
+}
+
 export type Steer = { x: number; y: number; buttons: number } | { sym: number; down: boolean } | { gone: true };
 
 export interface Rules {
@@ -38,8 +46,8 @@ export interface Rules {
   cpus: number;
   card: boolean;
   cardPicture: boolean;
+  copies: number;
   start: boolean;
-  copy: boolean;
   programs: boolean;
   invite: boolean;
 }
@@ -65,7 +73,8 @@ export interface Pc {
   createdAt: number;
   screens: ScreenInfo[];
   rules: Rules;
-  may: { start: boolean; stop: boolean; copy: boolean; programs: boolean; invite: boolean };
+  may: { start: boolean; stop: boolean; copy: boolean; programs: boolean; invite: boolean; screens: number };
+  own: boolean;
   given: boolean;
   twin: Twin | null;
 }
@@ -83,6 +92,7 @@ export interface Settings {
 export interface HostSettings extends Settings {
   most: { memoryGb: number; cpus: number };
   card: Card;
+  fresh: Rules;
   canAutostart: boolean;
 }
 
@@ -195,6 +205,7 @@ export type ToServer =
   | { t: "watchOnly"; on: boolean; part?: number }
   | { t: "share"; pc: string; title: string; width: number; height: number; steer: boolean }
   | { t: "shared"; width: number; height: number }
+  | { t: "mouse"; x: number; y: number; down: boolean }
   | { t: "allow"; person: string; on: boolean };
 
 export type ToClient =

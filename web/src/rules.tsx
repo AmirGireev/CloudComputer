@@ -25,72 +25,90 @@ function Slider({ title, about, value, low, high, unit = String, onChange }: Sli
   );
 }
 
-function Switch({ on, onChange, about, children }: { on: boolean; onChange: (on: boolean) => void; about?: string; children: ReactNode }) {
-  return <label className="switch"><input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} /><span>{children}{about && <small>{about}</small>}</span></label>;
+function Switch({ on, onChange, children }: { on: boolean; onChange: (on: boolean) => void; children: ReactNode }) {
+  return <label className="switch"><input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} /><span>{children}</span></label>;
 }
 
-const some = (one: string, many: string) => (n: number) => `${n} ${n === 1 ? one : many}`;
+const some = (one: string, many: string) => (n: number) => (n ? `${n} ${n === 1 ? one : many}` : "None");
+
+export function RuleFields({ rules, own, onChange }: { rules: Rules; own: boolean; onChange: (rules: Rules) => void }) {
+  const { most, card } = useLive().state!.settings!;
+  const set = <K extends keyof Rules>(name: K) => (value: Rules[K]) => onChange({ ...rules, [name]: value });
+  return (<>
+    <Slider title="People at the same time" value={rules.people} low={1} high={8} unit={some("person", "people")} onChange={set("people")} />
+    {!own && (<>
+      <Slider title="Screens for each guest" about={rules.screens ? undefined : "Guests only join the screens of others."} value={rules.screens} low={0} high={4} unit={some("screen", "screens")} onChange={set("screens")} />
+      <Slider title="Copies" value={rules.copies} low={0} high={8} unit={some("copy", "copies")} onChange={set("copies")} />
+      <Slider title="Memory" about={most.memoryGb ? `All PCs share ${most.memoryGb} GB.` : undefined} value={rules.memoryGb} low={2} high={most.memoryGb || 16} unit={(n) => `${n} GB`} onChange={set("memoryGb")} />
+      <Slider title="Processor" value={rules.cpus} low={1} high={most.cpus || 16} unit={some("core", "cores")} onChange={set("cpus")} />
+      {card.name && (
+        <fieldset>
+          <legend>{card.name}</legend>
+          <Switch on={rules.card} onChange={set("card")}>Use it for games and 3D</Switch>
+          {card.picture && <Switch on={rules.cardPicture} onChange={set("cardPicture")}>Use it to send the picture</Switch>}
+        </fieldset>
+      )}
+    </>)}
+    <fieldset>
+      <legend>Guests may</legend>
+      {!own && <Switch on={rules.programs} onChange={set("programs")}>Add programs</Switch>}
+      <Switch on={rules.invite} onChange={set("invite")}>Invite others</Switch>
+      {!own && <Switch on={rules.start} onChange={set("start")}>Turn the PC on</Switch>}
+    </fieldset>
+  </>);
+}
 
 export function PcSettings({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   const { state } = useLive();
-  const root = state!.pcs.find((p) => p.id === pc.root) ?? pc, most = state!.settings?.most, card = state!.settings?.card;
+  const root = state!.pcs.find((p) => p.id === pc.root) ?? pc;
   const guests = state!.people.filter((p) => !p.host && !/^(ai|pc)-/.test(p.id) && p.uses.includes(root.id));
   const [draft, setDraft] = useState<Rules>(root.rules);
   const [starts, setStarts] = useState(() => guests.filter((p) => p.starts.includes(root.id)).map((p) => p.id));
   const [leaving, setLeaving] = useState("");
+  const [restart, setRestart] = useState(false);
   const { busy, run } = useTask();
   const remove = (person: Person) => run("remove", () => api("DELETE", `pcs/${root.id}/people/${person.id}`)).then((ok) => {
     setLeaving("");
-    if (ok) live.toast(`${person.name} was removed from ${root.name}. Its old invitation link no longer works.`);
+    if (ok) live.toast(`${person.name} was removed. The old invitation link no longer works.`);
   });
-  const set = <K extends keyof Rules>(name: K) => (value: Rules[K]) => setDraft({ ...draft, [name]: value });
-  const save = () => run("save", () => api("PATCH", `pcs/${root.id}/rules`, { ...draft, starts })).then((ok) => ok && onClose());
+  const save = () => {
+    const { card, cardPicture, memoryGb } = root.rules, on = state!.pcs.some((p) => p.root === root.id && p.status === "on" && !p.own);
+    const waits = on && (draft.card !== card || draft.cardPicture !== cardPicture || draft.memoryGb < memoryGb);
+    void run("save", () => api("PATCH", `pcs/${root.id}/rules`, { ...draft, starts })).then((ok) => ok && (waits ? setRestart(true) : onClose()));
+  };
+  if (restart) {
+    return (
+      <Panel key="restart" title="Restart now?" onClose={onClose}>
+        <p>{root.name} has to restart for this to work. Save open work first.</p>
+        <footer>
+          <button type="button" onClick={onClose}>Later</button>
+          <button type="button" className="main" data-first onClick={() => (onClose(), void run("restart", () => api("POST", `pcs/${root.id}/restart`)))}>Restart now</button>
+        </footer>
+      </Panel>
+    );
+  }
   return (
     <Panel title={`Settings of ${root.name}`} onClose={onClose}>
-      <form onSubmit={(e) => (e.preventDefault(), void save())}>
-        <Slider title="People at the same time" value={draft.people} low={1} high={8} unit={some("person", "people")} onChange={set("people")} />
-        <Slider title="Screens for each person" value={draft.screens} low={1} high={4} unit={some("screen", "screens")} onChange={set("screens")} />
-        <Slider title="Memory" about={most?.memoryGb ? `Docker has ${most.memoryGb} GB on this computer for all PCs together. Everyone who opens VS Code needs about 1 GB.` : undefined} value={draft.memoryGb} low={2} high={most?.memoryGb || 16} unit={(n) => `${n} GB`} onChange={set("memoryGb")} />
-        <Slider title="Processor" about={most?.cpus ? `This computer has ${most.cpus} cores.` : undefined} value={draft.cpus} low={1} high={most?.cpus || 16} unit={some("core", "cores")} onChange={set("cpus")} />
-        {card?.name && (
+      <form onSubmit={(e) => (e.preventDefault(), save())}>
+        <RuleFields rules={draft} own={root.own} onChange={setDraft} />
+        {guests.length > 0 && (
           <fieldset>
-            <legend>Graphics card</legend>
-            <Switch on={draft.card} onChange={set("card")} about={`Games and web pages with 3D run much smoother. This computer has an ${card.name}.`}>Use graphics card</Switch>
-            {card.picture && <Switch on={draft.cardPicture} onChange={set("cardPicture")} about="Takes work off the processor, so more screens stay smooth. Needs about 100 MB more memory.">Send the picture with the graphics card</Switch>}
-            <p className="quiet">Takes effect the next time the PC is turned on. The first time takes a few minutes if there is a lot on it.</p>
-          </fieldset>
-        )}
-        <fieldset>
-          <legend>What guests may do</legend>
-          <Switch on={draft.copy} onChange={set("copy")}>Make copies and bring them back</Switch>
-          <Switch on={draft.programs} onChange={set("programs")} about="Hides the program list. The terminal inside the PC can still install programs.">Add programs</Switch>
-          <Switch on={draft.invite} onChange={set("invite")}>Invite others</Switch>
-          <Switch on={draft.start} onChange={set("start")} about="They can work here without you, as long as this computer and Cloud-PC are running.">Turn the PC on</Switch>
-        </fieldset>
-        {!draft.start && guests.length > 0 && (
-          <fieldset>
-            <legend>Only these people may turn it on</legend>
-            <ul className="rows compact">
-              {guests.map((p) => <li key={p.id}><Face person={p} /><span>{p.name}</span><input type="checkbox" aria-label={`${p.name} may turn it on`} checked={starts.includes(p.id)} onChange={(e) => setStarts(e.target.checked ? [...starts, p.id] : starts.filter((id) => id !== p.id))} /></li>)}
-            </ul>
-          </fieldset>
-        )}
-        <fieldset>
-          <legend>People in this PC</legend>
-          {guests.length ? (
+            <legend>People</legend>
             <ul className="rows compact">
               {guests.map((p) => (
-                <li key={p.id}><Face person={p} /><span>{p.name}<small>{leaving === p.id ? "Loses access now. Everyone else keeps it." : p.online ? "Here now" : "Not here"}</small></span>
+                <li key={p.id}><Face person={p} /><span>{p.name}<small>{p.online ? "Here now" : "Not here"}</small></span>
                   {leaving === p.id ? (<>
                     <button type="button" onClick={() => setLeaving("")}>Keep</button>
                     <button type="button" className="danger" disabled={!!busy} onClick={() => void remove(p)}>Remove</button>
-                  </>) : <button type="button" onClick={() => setLeaving(p.id)}><UserMinus />Remove</button>}
+                  </>) : (<>
+                    {!root.own && !draft.start && <label className="switch"><input type="checkbox" checked={starts.includes(p.id)} onChange={(e) => setStarts(e.target.checked ? [...starts, p.id] : starts.filter((id) => id !== p.id))} />May turn it on</label>}
+                    <button type="button" className="icon" title="Remove" aria-label={`Remove ${p.name}`} onClick={() => setLeaving(p.id)}><UserMinus /></button>
+                  </>)}
                 </li>
               ))}
             </ul>
-          ) : <p className="quiet">Nobody else has joined yet. Invite people from inside the PC.</p>}
-        </fieldset>
-        <p className="quiet">This also applies to its copies. Less memory takes effect the next time the PC is turned on, everything else right away.</p>
+          </fieldset>
+        )}
         <footer><button type="submit" className="main" disabled={!!busy}>Save settings</button></footer>
       </form>
     </Panel>
@@ -105,8 +123,7 @@ export function AppSettings({ settings, onClose }: { settings: HostSettings; onC
     <Panel title="Settings" onClose={onClose}>
       <form onSubmit={(e) => (e.preventDefault(), void run("save", () => api("PATCH", "settings", { running, autostart })).then((ok) => ok && onClose()))}>
         <Slider title="PCs that run at the same time" about="Copies count too." value={running} low={1} high={8} onChange={setRunning} />
-        {settings.canAutostart && <Switch on={autostart} onChange={setAutostart} about="It waits next to the clock, so people you allow can turn a PC on without you.">Start Cloud-PC with Windows</Switch>}
-        <p className="quiet">People, screens, memory and permissions are set for each PC on its own.</p>
+        {settings.canAutostart && <Switch on={autostart} onChange={setAutostart}>Start Cloud-PC with Windows</Switch>}
         <footer><button type="submit" className="main" disabled={!!busy}>Save settings</button></footer>
       </form>
     </Panel>

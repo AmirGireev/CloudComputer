@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { freeName } from "../../shared/names.ts";
-import type { FileList, MergeChoice, MergePlan, MergeResult, PcStatus } from "../../shared/protocol.ts";
+import type { FileList, MergeChoice, MergePlan, MergeResult, PcStatus, Rules } from "../../shared/protocol.ts";
 import { Agent } from "./agent.ts";
 import { config } from "./config.ts";
 import { docker, DockerError, finished, pipeBetween, pipeInto, pipeOut, start } from "./docker.ts";
@@ -13,7 +13,7 @@ import { NETWORK, protectNetwork } from "./setup.ts";
 import { secret, shortId, type Store, type StoredPc } from "./store.ts";
 
 export const SHARED = /^[ACD] (\/home\/pc|\/usr\/local|\/opt|\/srv)\//;
-const AGENT_VERSION = 7, QUIET = 90_000;
+const AGENT_VERSION = 8, QUIET = 90_000;
 const EXPORT_SKIP = [".cache", ".mozilla", ".config/mozilla", ".config/google-chrome", ".config/accounts", ".config/Code", ".local/share/Trash", ".config/pulse"];
 
 interface Live {
@@ -92,11 +92,22 @@ export class Pcs {
     await Promise.allSettled(Object.values(this.store.state.pcs).filter((pc) => running.includes(container(pc.id))).map((pc) => (pc.twin && !pc.twin.on ? docker(["stop", "-t", "8", container(pc.id)]) : this.on(pc.id, true))));
   }
 
-  async create(name: string, by: string) {
+  async create(name: string, by: string, rules?: Partial<Rules>, own = false) {
     const id = shortId();
-    this.add({ id, name, root: id, parent: null, image: this.newest(), token: secret(), invite: secret(), createdBy: by, createdAt: Date.now() });
-    await this.on(id);
+    this.add({ id, name, root: id, parent: null, image: own ? "" : this.newest(), token: secret(), invite: secret(), createdBy: by, createdAt: Date.now(), rules, ...(own && { own }) });
+    if (!own) await this.on(id);
     return id;
+  }
+
+  show(id: string, on: boolean) {
+    this.set(id, { status: on ? "on" : "off", note: "" });
+  }
+
+  async restart(root: string) {
+    await Promise.all(this.store.family(root).filter((pc) => this.state(pc.id).agent).map(async ({ id }) => {
+      await this.off(id);
+      await this.on(id);
+    }));
   }
 
   newest() {
@@ -117,6 +128,7 @@ export class Pcs {
   on(id: string, anyway = false) {
     const agent = this.live.get(id)?.agent;
     if (agent) return Promise.resolve(agent);
+    if (this.get(id).own) return Promise.reject(new Error(`${this.get(id).name} is not shown right now.`));
     let task = this.starting.get(id);
     if (!task) {
       task = this.boot(this.get(id), anyway).finally(() => this.starting.delete(id));
@@ -182,7 +194,7 @@ export class Pcs {
   // Docker cannot give a card to a PC that exists, so the PC moves into a new container with everything that is in it.
   private async rebuild(pc: StoredPc, card: boolean) {
     const name = container(pc.id), old = `${name}-old`, before = pc.layer, layer = `cloudpc/layer:${pc.id}-${Date.now().toString(36)}`;
-    this.set(pc.id, { note: card ? "Adding the graphics card, once" : "Going on without the graphics card" });
+    this.set(pc.id, { note: card ? "Adding the graphics card. This can take minutes." : "Going on without the graphics card" });
     await docker(["rm", "-f", old]).catch(() => {});
     const diff = await docker(["diff", name]);
     await docker(["commit", name, layer]);
@@ -346,6 +358,7 @@ export class Pcs {
     if (agent && pc.twin) this.hide(id, agent);
     this.set(id, { status: "busy", note: "Turning off", agent: null });
     this.onGone(id);
+    if (pc.own) return this.show(id, false);
     if (agent) await this.beforeOff(pc, agent);
     if (pc.twin) {
       pc.twin.on = false;
@@ -366,14 +379,7 @@ export class Pcs {
     if (this.children(id).length) throw new Error("Delete its copies first.");
     await this.off(id);
     await this.onRemove(pc);
-    this.hidden.get(id)?.agent.close();
-    await docker(["rm", "-f", container(id)]).catch(() => {});
-    await docker(["rm", "-f", `${container(id)}-old`]).catch(() => {});
-    await docker(["volume", "rm", `${container(id)}-history`]).catch(() => {});
-    if (pc.layer) await docker(["rmi", pc.layer]).catch(() => {});
-    rmSync(this.touchedFile(id), { force: true });
-    if (pc.parent) await docker(["rmi", pc.image]).catch(() => {});
-    if (pc.parent) await this.live.get(pc.parent)?.agent?.call({ op: "forget", branch: id }).catch(() => {});
+    if (!pc.own) await this.clear(pc);
     delete this.store.state.pcs[id];
     this.live.delete(id);
     for (const person of Object.values(this.store.state.people)) {
@@ -382,6 +388,15 @@ export class Pcs {
     }
     this.store.save();
     this.onChange();
+  }
+
+  private async clear(pc: StoredPc) {
+    const name = container(pc.id);
+    this.hidden.get(pc.id)?.agent.close();
+    for (const command of [["rm", "-f", name], ["rm", "-f", `${name}-old`], ["volume", "rm", `${name}-history`]]) await docker(command).catch(() => {});
+    for (const image of [pc.layer, pc.parent && pc.image]) if (image) await docker(["rmi", image]).catch(() => {});
+    rmSync(this.touchedFile(pc.id), { force: true });
+    if (pc.parent) await this.live.get(pc.parent)?.agent?.call({ op: "forget", branch: pc.id }).catch(() => {});
   }
 
   rename(id: string, name: string) {
@@ -405,6 +420,8 @@ export class Pcs {
   async branch(id: string, name: string, by: string) {
     const from = this.get(id);
     if (from.twin?.first) throw new Error(`${from.name} is still being copied to this computer.`);
+    const { copies } = this.store.rules(from);
+    if (this.store.family(from.root).length > copies) throw new Error(copies ? `There can be ${copies} ${copies === 1 ? "copy" : "copies"} of this PC. Delete one first.` : "Copies are turned off for this PC.");
     if (!from.twin) await this.on(id);
     const copy = shortId();
     const image = `cloudpc/branch:${copy}`;
@@ -498,12 +515,6 @@ export class Pcs {
     } finally {
       this.set(id, { note: "" });
     }
-  }
-
-  async upload(id: string, path: string, source: Readable, size: string) {
-    await this.on(id);
-    const script = 'set -e; full=$(realpath -m -- "/home/pc/$1"); case "$full" in /home/pc/*) ;; *) exit 3;; esac; mkdir -p -- "$(dirname -- "$full")"; cat > "$full.part"; if [ -n "$2" ] && [ "$(stat -c %s -- "$full.part")" != "$2" ]; then rm -- "$full.part"; exit 4; fi; mv -- "$full.part" "$full"';
-    await pipeInto(["exec", "-i", "-u", "pc", container(id), "sh", "-c", script, "sh", path, size], source);
   }
 
   async bring(from: string, to: string, path: string) {

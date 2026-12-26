@@ -33,6 +33,7 @@ export interface StoredPc {
   createdBy: string;
   createdAt: number;
   given?: boolean;
+  own?: boolean;
   rules?: Partial<Rules>;
   twin?: StoredTwin;
 }
@@ -60,10 +61,12 @@ interface State {
 interface OldState {
   settings?: Partial<Rules & Settings>;
   people: Record<string, StoredPerson & { mayStart?: boolean }>;
+  pcs: Record<string, StoredPc & { rules?: { copy?: boolean } }>;
 }
 
 export const MOST_PEOPLE = 8;
 export const MOST_SCREENS = 4;
+export const MOST_COPIES = 8;
 export const COLORS = ["#d9452b", "#1f6fd1", "#1c8a55", "#b3427f", "#c77a00", "#6a51c9", "#0f8593", "#7d5a3c"];
 export const secret = () => randomBytes(24).toString("base64url");
 export const shortId = () => randomBytes(5).toString("hex");
@@ -99,7 +102,12 @@ export class Store {
       if (person.mayStart) person.starts = [...person.roots];
       delete person.mayStart;
     }
-    if (Object.keys(rules).length || allowed.length) this.save();
+    const switched = Object.values(old.pcs).filter((pc) => pc.rules?.copy !== undefined);
+    for (const { rules } of switched) {
+      if (!rules!.copy) rules!.copies = 0;
+      delete rules!.copy;
+    }
+    if (Object.keys(rules).length || allowed.length || switched.length) this.save();
   }
 
   save() {
@@ -119,9 +127,9 @@ export class Store {
     return { running: config.running, autostart: false, ...this.state.settings };
   }
 
-  rules(pc: StoredPc): Rules {
-    const own = this.state.pcs[pc.root]?.rules;
-    return { people: MOST_PEOPLE, screens: MOST_SCREENS, memoryGb: config.memoryGb, cpus: config.cpus, card: false, cardPicture: false, start: false, copy: true, programs: true, invite: true, ...own };
+  rules(pc?: StoredPc): Rules {
+    const own = pc && this.state.pcs[pc.root]?.rules;
+    return { people: MOST_PEOPLE, screens: MOST_SCREENS, memoryGb: config.memoryGb, cpus: config.cpus, card: false, cardPicture: false, copies: 5, start: false, programs: true, invite: true, ...own, ...(pc?.own && { copies: 0, start: false, programs: false }) };
   }
 
   addPerson(name: string, host: boolean, root?: string) {
@@ -153,7 +161,15 @@ export class Store {
     return this.owns(person, pc) || this.rules(pc).start || person.starts?.includes(pc.root) === true;
   }
 
-  may(person: StoredPerson, pc: StoredPc, what: "copy" | "programs" | "invite") {
-    return person.host || this.rules(pc)[what];
+  may(person: StoredPerson, pc: StoredPc, what: "copies" | "programs" | "invite") {
+    return person.host || !!this.rules(pc)[what];
+  }
+
+  screensFor(person: StoredPerson, pc: StoredPc) {
+    return person.host ? MOST_SCREENS : Math.max(this.rules(pc).screens, pc.createdBy === person.id ? 1 : 0);
+  }
+
+  family(root: string) {
+    return Object.values(this.state.pcs).filter((pc) => pc.root === root);
   }
 }

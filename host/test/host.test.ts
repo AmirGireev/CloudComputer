@@ -83,7 +83,7 @@ test("settings belong to one PC and only the host changes them", async () => {
   assert.equal((await call("PATCH", "/api/settings", cookie, { running: 2 })).status, 200);
   assert.equal(store.settings.running, 2);
   assert.equal((await call("PATCH", "/api/pcs/one/rules", guest, { people: 3 })).status, 403);
-  for (const wrong of [{ people: 99 }, { screens: 5 }, { screens: 0 }]) assert.equal((await call("PATCH", "/api/pcs/one/rules", cookie, wrong)).status, 400);
+  for (const wrong of [{ people: 99 }, { screens: 5 }, { copies: 9 }, { screens: -1 }]) assert.equal((await call("PATCH", "/api/pcs/one/rules", cookie, wrong)).status, 400);
   assert.equal((await call("PATCH", "/api/pcs/copy/rules", cookie, { people: 3, screens: 2, memoryGb: 4 })).status, 200);
   assert.deepEqual([store.rules(one!).people, store.rules(copy!).screens, store.rules(one!).memoryGb], [3, 2, 4]);
   assert.deepEqual([store.rules(two!).people, store.rules(two!).screens], [8, 4]);
@@ -100,7 +100,7 @@ test("guests can only do what the PC allows", async () => {
   const cookie = cookieOf(await call("GET", `/host?key=${store.state.hostKey}`));
   const guest = cookieOf(await call("POST", "/api/join", "", { token: "invite-one", name: "Finn" }));
   assert.equal((await call("GET", "/api/pcs/one/link", guest)).status, 200);
-  assert.equal((await call("PATCH", "/api/pcs/one/rules", cookie, { copy: false, programs: false, invite: false, start: true })).status, 200);
+  assert.equal((await call("PATCH", "/api/pcs/one/rules", cookie, { copies: 0, programs: false, invite: false, start: true })).status, 200);
   assert.equal((await call("GET", "/api/pcs/one/link", guest)).status, 403);
   assert.equal((await call("POST", "/api/pcs/one/branch", guest, {})).status, 403);
   assert.equal((await call("GET", "/api/pcs/copy/merge", guest)).status, 403);
@@ -108,12 +108,32 @@ test("guests can only do what the PC allows", async () => {
   assert.equal((await call("GET", "/api/pcs/one/link", cookie)).status, 200);
 });
 
+test("guests without screens or copies are held back, the host is not", async () => {
+  const guest = store.addPerson("Gus", false, "two").person, boss = Object.values(store.state.people).find((p) => p.host)!, two = store.state.pcs.two!;
+  two.rules = { screens: 0, copies: 0 };
+  assert.deepEqual([store.screensFor(guest, two), store.screensFor(boss, two), store.may(guest, two, "copies")], [0, 4, false]);
+  assert.equal(store.screensFor(guest, { ...two, createdBy: guest.id }), 1);
+  await assert.rejects(host.pcs.branch("two", "Copy", boss.id), /turned off/);
+  two.rules = {};
+});
+
+test("an own Windows PC needs no Docker and refuses everything that only Linux can do", async () => {
+  const cookie = cookieOf(await call("GET", `/host?key=${store.state.hostKey}`));
+  const { id } = await (await call("POST", "/api/pcs", cookie, { name: "Mine", own: true, rules: { people: 3 } })).json();
+  assert.deepEqual([store.state.pcs[id]!.own, store.rules(store.state.pcs[id]!).people], [true, 3]);
+  for (const [method, path] of [["POST", "on"], ["POST", "branch"], ["GET", "files"], ["GET", "programs"], ["GET", "saves"]]) assert.equal((await call(method!, `/api/pcs/${id}/${path}`, cookie, method === "POST" ? {} : undefined)).status, 409);
+  assert.equal((await call("GET", `/api/pcs/${id}/link`, cookie)).status, 200);
+  assert.equal((await call("DELETE", `/api/pcs/${id}`, cookie)).status, 200);
+  assert.equal(store.state.pcs[id], undefined);
+});
+
 test("settings from an older version move into every PC", () => {
   const old = mkdtempSync(join(tmpdir(), "cloudpc-old-"));
   const person = { id: "p", name: "Old", color: "#000", host: false, secret: "x", roots: ["one"], mayStart: true };
-  writeFileSync(join(old, "state.json"), JSON.stringify({ hostKey: "k", pcs: { one: pc("one"), copy: pc("copy", "one", "one") }, people: { p: person }, settings: { people: 3, cpus: 2, running: 5, autostart: true } }));
+  writeFileSync(join(old, "state.json"), JSON.stringify({ hostKey: "k", pcs: { one: { ...pc("one"), rules: { copy: false } }, copy: pc("copy", "one", "one") }, people: { p: person }, settings: { people: 3, cpus: 2, running: 5, autostart: true } }));
   const moved = new Store(old);
   assert.deepEqual([moved.rules(moved.state.pcs.one!).people, moved.rules(moved.state.pcs.copy!).cpus], [3, 2]);
+  assert.equal(moved.rules(moved.state.pcs.one!).copies, 0);
   assert.deepEqual([moved.settings, moved.state.people.p!.starts], [{ running: 5, autostart: true }, ["one"]]);
   assert.equal(JSON.stringify(new Store(old).state).includes("mayStart"), false);
   rmSync(old, { recursive: true, force: true });

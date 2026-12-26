@@ -53,7 +53,7 @@ export class Handover {
     if (!url || !token || !/^https?:$/.test(url.protocol)) throw new Error("This is not a handover link. It contains /give/ in the middle.");
     const address = `${url.origin}/api/give/${token}`;
     const answer = await fetch(address, { redirect: "error" }).catch(() => null);
-    if (!answer) throw new Error("The other computer cannot be reached. Cloud-PC has to run there and be open to you.");
+    if (!answer) throw new Error("The other computer cannot be reached. Is Cloud-PC open there?");
     if (!answer.ok || !answer.body || !answer.headers.get("content-disposition")) throw new Error(GONE);
     const result = await this.pcs.open(Readable.fromWeb(answer.body as ReadableStream), by);
     await fetch(address, { method: "POST", redirect: "error" }).catch(() => {});

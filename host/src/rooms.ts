@@ -166,7 +166,7 @@ export class Rooms implements Desk {
   private updateStreams(pc: string, number: number) {
     const screen = this.screens.get(pc)?.get(number);
     const agent = this.pcs.live.get(pc)?.agent;
-    if (!screen || !agent) return;
+    if (!screen || !(agent || screen.from)) return;
     const viewers = this.viewers(pc, number);
     for (const part of screen.parts) {
       const codecs = [...new Set(viewers.filter((c) => c.at!.part === part.part).map((c) => c.codec))].sort();
@@ -174,13 +174,13 @@ export class Rooms implements Desk {
       if (wanted === part.stream) continue;
       part.stream = wanted;
       if (screen.from) this.tell(screen.from, { t: "wanted", codecs, key: true });
-      else agent.send({ op: "stream", screen: number, part: part.part, codecs });
+      else agent!.send({ op: "stream", screen: number, part: part.part, codecs });
     }
     if (screen.from) return;
     const sound = viewers.some((c) => c.sound);
     if (sound === screen.sound) return;
     screen.sound = sound;
-    agent.send({ op: "sound", screen: number, on: sound });
+    agent!.send({ op: "sound", screen: number, on: sound });
   }
 
   connect(ws: WebSocket, person: StoredPerson) {
@@ -221,15 +221,23 @@ export class Rooms implements Desk {
     if (message.t === "enter") {
       client.phone = message.phone === true;
       const size = { width: clamp(message.width, 320, 3840), height: clamp(message.height, 320, 2160) };
-      const { agent, screen } = await this.open(pc.id, client.person.id, client.person.name, size, client.phone);
-      number = screen;
-      const open = this.screens.get(pc.id)!.get(number)!, { screens } = this.store.rules(pc);
-      if (which === "new") {
-        if (open.parts.length >= screens) throw new Error(`Everyone can have ${screens} ${screens === 1 ? "screen" : "screens"} on this PC. Close one first.`);
-        which = await agent.call<number>({ op: "add", screen: number, ...size });
+      if (!pc.own) await this.pcs.on(pc.id);
+      const screens = this.store.screensFor(client.person, pc), all = [...(this.screens.get(pc.id)?.values() ?? [])];
+      if (pc.own || (!screens && !all.some((screen) => screen.person === client.person.id))) {
+        const shown = all.find((screen) => this.store.state.people[screen.person]?.host) ?? all[0];
+        if (!shown) throw new Error(pc.own ? `${pc.name} is not shown right now.` : "No screen is open right now.");
+        [number, which] = [shown.screen, undefined];
       } else {
-        which = (partOf(open, Number(which)) ?? open.parts[0]!).part;
-        agent.send({ op: "resize", screen: number, part: which, ...size });
+        const { agent, screen } = await this.open(pc.id, client.person.id, client.person.name, size, client.phone);
+        number = screen;
+        const open = this.screens.get(pc.id)!.get(number)!;
+        if (which === "new") {
+          if (open.parts.length >= screens) throw new Error(`You can have ${screens} ${screens === 1 ? "screen" : "screens"} on this PC. Close one first.`);
+          which = await agent.call<number>({ op: "add", screen: number, ...size });
+        } else {
+          which = (partOf(open, Number(which)) ?? open.parts[0]!).part;
+          agent.send({ op: "resize", screen: number, part: which, ...size });
+        }
       }
     } else {
       client.side = message.side === true;
@@ -255,9 +263,9 @@ export class Rooms implements Desk {
   }
 
   private checkRoom(person: StoredPerson, pc: StoredPc) {
-    if (["off", "error"].includes(this.pcs.state(pc.id).status) && !this.store.mayStart(person, pc)) throw new Error(`${pc.name} is off. Ask the host to turn it on or to allow you to turn it on.`);
+    if (["off", "error"].includes(this.pcs.state(pc.id).status) && !this.store.mayStart(person, pc)) throw new Error(`${pc.name} is off. Ask the host to turn it on.`);
     const inside = this.inside(pc.id), { people } = this.store.rules(pc);
-    if (!person.host && !inside.has(person.id) && inside.size >= people) throw new Error(`${pc.name} is full. The host allows ${people} ${people === 1 ? "person" : "people"} at the same time.`);
+    if (!person.host && !inside.has(person.id) && inside.size >= people) throw new Error(`${pc.name} is full. Only ${people} ${people === 1 ? "person" : "people"} can be here.`);
   }
 
   private inside(pc: string) {
@@ -308,10 +316,16 @@ export class Rooms implements Desk {
   }
 
   private share(client: Client, m: Extract<ToServer, { t: "share" }>) {
-    const pc = this.pcs.get(String(m.pc)), open = this.screens.get(pc.id), owner = ownPcOf(client.person.id);
+    const pc = this.pcs.get(String(m.pc)), owner = ownPcOf(client.person.id);
     if (!this.store.canUse(client.person, pc)) throw new Error("You are not invited to this PC.");
-    if (!open || !this.pcs.live.get(pc.id)?.agent) throw new Error("Turn this PC on first.");
+    if (!pc.own && !this.store.screensFor(client.person, pc)) throw new Error("The host does not allow more screens here.");
+    if (pc.own ? !client.person.host : !this.pcs.live.get(pc.id)?.agent) throw new Error(pc.own ? "Only the host can do that." : "Turn this PC on first.");
     for (const other of this.clients) if (other.person.id === client.person.id) this.stopSharing(other, other === client ? undefined : "Your PC is now shown from another window.");
+    if (pc.own) {
+      this.screens.set(pc.id, new Map());
+      this.pcs.show(pc.id, true);
+    }
+    const open = this.screens.get(pc.id)!;
     let screen = FIRST_OWN;
     while (open.has(screen)) screen++;
     const part = fresh({ part: 0, width: clamp(m.width, 2, 7680), height: clamp(m.height, 2, 4320), watchOnly: true });
@@ -326,7 +340,9 @@ export class Rooms implements Desk {
     client.shares = null;
     if (reason) this.tell(client, { t: "lost", reason });
     this.screens.get(pc)?.delete(number);
+    this.unpoint(ownPcOf(client.person.id));
     for (const viewer of this.viewers(pc, number)) this.lose(viewer, "This PC is no longer shown.");
+    if (this.store.state.pcs[pc]?.own) this.pcs.show(pc, false);
     this.changed();
   }
 
@@ -355,9 +371,14 @@ export class Rooms implements Desk {
         return this.tell(client, { t: "lost", reason: (problem as Error).message });
       }
     }
-    if (m.t === "shared" || m.t === "allow") {
+    if (m.t === "shared" || m.t === "allow" || m.t === "mouse") {
       const { pc, screen: number } = client.shares ?? {}, screen = pc && this.screens.get(pc)?.get(number!);
       if (!screen) return;
+      const { width, height } = screen.parts[0]!;
+      if (m.t === "mouse") {
+        if (!(m.x >= 0 && m.x < 1 && m.y >= 0 && m.y < 1)) return this.unpoint(screen.person);
+        return this.point(pc!, number!, screen.person, Math.round(m.x * width), Math.round(m.y * height), m.down === true);
+      }
       if (m.t === "shared") {
         Object.assign(screen.parts[0]!, { width: clamp(m.width, 2, 7680), height: clamp(m.height, 2, 4320) });
         for (const viewer of this.viewers(pc, number!)) this.tell(viewer, { t: "size", width: screen.parts[0]!.width, height: screen.parts[0]!.height });
@@ -383,7 +404,7 @@ export class Rooms implements Desk {
     const { pc, screen: number, part } = client.at;
     const screen = this.screens.get(pc)?.get(number);
     const agent = this.pcs.live.get(pc)?.agent;
-    if (!screen || !agent) return;
+    if (!screen || !(agent || screen.from)) return;
     const own = screen.person === client.person.id;
     if (m.t === "codec" || m.t === "sound") {
       client.needsKey = true;
@@ -400,7 +421,7 @@ export class Rooms implements Desk {
       return this.changed();
     }
     if (m.t === "size") {
-      if (own && !client.side) agent.send({ op: "resize", screen: number, part, width: clamp(m.width, 320, 3840), height: clamp(m.height, 320, 2160) });
+      if (own && !client.side) agent?.send({ op: "resize", screen: number, part, width: clamp(m.width, 320, 3840), height: clamp(m.height, 320, 2160) });
       return;
     }
     const locked = own ? [] : screen.parts.filter((known) => known.watchOnly).map((known) => known.part);
@@ -412,15 +433,15 @@ export class Rooms implements Desk {
       this.pointers.set(client.person.id, { person: client.person.id, x, y, down: (buttons & 7) > 0, place: `${pc}/${number}`, part: there });
       this.movedAt.add(`${pc}/${number}`);
       if (screen.from) return this.steer(client, screen, { x: x / size.width, y: y / size.height, buttons });
-      if (!locked.includes(there)) agent.send({ op: "pointer", screen: number, who: client.person.id, part: there, x, y, buttons });
+      if (!locked.includes(there)) agent!.send({ op: "pointer", screen: number, who: client.person.id, part: there, x, y, buttons });
     } else if (screen.from) {
       if (m.t === "key") this.steer(client, screen, { sym: clamp(m.sym, 0, 0xffffffff), down: m.down === true });
     } else if (allowed && m.t === "key") {
-      agent.send({ op: "key", screen: number, who: client.person.id, sym: clamp(m.sym, 0, 0xffffffff), down: m.down === true, locked });
+      agent!.send({ op: "key", screen: number, who: client.person.id, sym: clamp(m.sym, 0, 0xffffffff), down: m.down === true, locked });
     } else if (allowed && m.t === "menu") {
-      void agent.call({ op: "menu", screen: number, part }).catch(() => {});
+      void agent!.call({ op: "menu", screen: number, part }).catch(() => {});
     } else if (allowed && m.t === "paste" && typeof m.text === "string" && m.text.length < 500_000) {
-      void agent.call({ op: "paste", screen: number, text: m.text }).catch(() => {});
+      void agent!.call({ op: "paste", screen: number, text: m.text }).catch(() => {});
     }
   }
 
@@ -477,12 +498,14 @@ export class Rooms implements Desk {
     for (const place of moved) {
       const [pc, number] = place.split("/") as [string, string];
       const viewers = this.viewers(pc, Number(number));
-      const owner = this.screens.get(pc)?.get(Number(number))?.person ?? "";
+      const { person: owner = "", from } = this.screens.get(pc)?.get(Number(number)) ?? {};
       const people = new Set([...viewers.map((c) => c.person.id), owner, helperOf(owner)]);
-      for (const client of viewers) {
-        const list = [...people].filter((id) => id !== client.person.id).map((id) => this.pointers.get(id)).filter((p) => !!p && p.place === place && p.part === client.at!.part).map((p) => p!);
+      const show = (client: Client, me: string, part: number) => {
+        const list = [...people].filter((id) => id !== me).map((id) => this.pointers.get(id)).filter((p) => !!p && p.place === place && p.part === part).map((p) => p!);
         this.tell(client, { t: "cursors", list: list.map(({ person, x, y, down }) => ({ person, x, y, down })) });
-      }
+      };
+      for (const client of viewers) show(client, client.person.id, client.at!.part);
+      if (from) show(from, owner, 0);
     }
   }
 
@@ -545,10 +568,10 @@ export class Rooms implements Desk {
       const screens = [...(this.screens.get(pc.id)?.values() ?? [])].map(({ screen, person: owner, parts, phone, own }): ScreenInfo => (
         { screen, person: owner, phone, own, parts: parts.map(({ part, width, height, watchOnly }) => ({ part, width, height, watchOnly: watchOnly === true })) }));
       const may = {
-        start: this.store.mayStart(person, pc), stop: this.mayStop(person, pc), copy: this.store.may(person, pc, "copy"),
+        start: this.store.mayStart(person, pc), stop: this.mayStop(person, pc), copy: this.store.may(person, pc, "copies"), screens: this.store.screensFor(person, pc),
         programs: this.store.may(person, pc, "programs"), invite: this.store.may(person, pc, "invite"),
       };
-      return { id: pc.id, name: pc.name, root: pc.root, parent: pc.parent, status: live.status, note: live.note, createdBy: pc.createdBy, createdAt: pc.createdAt, screens, rules: this.store.rules(pc), may, given: pc.given === true, twin: person.host ? this.twin(pc) : null };
+      return { id: pc.id, name: pc.name, root: pc.root, parent: pc.parent, status: live.status, note: live.note, createdBy: pc.createdBy, createdAt: pc.createdAt, screens, rules: this.store.rules(pc), may, own: pc.own === true, given: pc.given === true, twin: person.host ? this.twin(pc) : null };
     });
     const invites = Object.fromEntries(visible.filter((pc) => !pc.parent && this.store.may(person, pc, "invite")).map((pc) => [pc.id, pc.invite]));
     return { t: "state", me: person.id, people, pcs, invites, sharing: person.host ? this.sharing() : null, settings: person.host ? this.settings() : null, helper: this.helper(person.id) };

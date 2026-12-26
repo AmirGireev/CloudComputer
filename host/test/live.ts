@@ -6,6 +6,7 @@ import { request as rawRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
+import { pack } from "../../web/src/pack.ts";
 import { Guest as Visitor, inside, step, until, wait } from "./guest.ts";
 
 const part = process.argv[2];
@@ -28,6 +29,12 @@ class Guest extends Visitor {
 const ann = new Guest(), ben = new Guest(), stranger = new Guest();
 const windowAt = (pc: string, screen: number, name: string, x: number, file: string) =>
   inside(pc, `cd ~ && DISPLAY=:${screen} XAUTHORITY=$(ls -t /tmp/.cloudpc*/auth 2>/dev/null | head -1) nohup xfce4-terminal --disable-server --title=${name} --geometry=50x20+${x}+60 -x sh -c 'cat > ${file}' >/dev/null 2>&1 &`);
+const send = async (guest: Guest, folder: string, files: Record<string, Buffer>) => {
+  const packed = Buffer.from(await pack(Object.entries(files).map(([path, bytes]) => ({ path, file: new File([new Uint8Array(bytes)], "x") }))).arrayBuffer());
+  const place = `/api/pcs/${pc}/incoming/${crypto.randomUUID()}?folder=${encodeURIComponent(folder)}&total=${packed.length}`, half = packed.length >> 1;
+  const first = await guest.request("PUT", `${place}&at=0`, packed.subarray(0, half) as any);
+  return first.ok ? (await guest.request("PUT", `${place}&at=${half}`, packed.subarray(half) as any)).status : first.status;
+};
 const other = createHost(new Store(join(data, "other")));
 let pc = "", branch = "", second = "", opened = "", taken = "";
 
@@ -247,12 +254,20 @@ E`);
         guest.cookie = ann.cookie;
         await guest.connect();
       }
-      await ann.api("PATCH", `pcs/${pc}/rules`, { screens: 2 });
-      await wings[0]!.enter(pc, 1280, 800, "h264", "new");
-      wings[1]!.send({ t: "enter", pc, width: 1280, height: 800, phone: false, part: "new" });
-      assert.match(await until("the answer", () => wings[1]!.lost), /2 screens/);
+      const own = new Guest(), late = new Guest();
+      own.cookie = ben.cookie;
+      await own.connect();
+      await ann.api("PATCH", `pcs/${pc}/rules`, { screens: 1 });
+      own.send({ t: "enter", pc, width: 1280, height: 800, phone: false, part: "new" });
+      assert.match(await until("the answer", () => own.lost), /1 screen/);
+      await ann.api("PATCH", `pcs/${pc}/rules`, { screens: 0 });
+      await late.api("POST", "join", { token: ann.state.invites[pc], name: "Late" });
+      await late.connect();
+      assert.equal(await late.enter(pc, 900, 600), annScreen);
+      late.socket.close();
+      own.socket.close();
       await ann.api("PATCH", `pcs/${pc}/rules`, { screens: 4 });
-      for (const guest of wings.slice(1)) await guest.enter(pc, 1280, 800, "h264", "new");
+      for (const guest of wings) await guest.enter(pc, 1280, 800, "h264", "new");
       await ann.enter(pc);
       for (let i = 0; i < 4; i++) inside(pc, `DISPLAY=:${annScreen} nohup xfce4-terminal --disable-server --geometry=90x30+${1280 * i + 60}+60 -x sh -c 'i=0; while :; do i=$((i+1)); echo line $i; sleep 0.03; done' >/dev/null 2>&1 &`);
       await wait(4000);
@@ -271,12 +286,15 @@ E`);
     await step("files: upload, list, download, stay inside home", async () => {
       const bytes = crypto.getRandomValues(new Uint8Array(65_000));
       const big = Buffer.concat(Array(40).fill(bytes));
-      assert.equal((await ben.request("PUT", `/api/pcs/${pc}/file?path=${encodeURIComponent("Desktop/Bild ä '1'.bin")}`, big)).status, 200);
+      assert.equal(await send(ben, "Desktop", { "Bild ä '1'.bin": big, "Ordner/tief/leer.txt": Buffer.alloc(0), [`Ordner/${"lang ".repeat(30)}.txt`]: Buffer.from("x") }), 200);
       const list = await ben.api("GET", `pcs/${pc}/files?path=Desktop`);
       assert.equal(list.items.find((f: any) => f.name === "Bild ä '1'.bin").size, big.length);
       const back = Buffer.from(await (await ben.request("GET", `/api/pcs/${pc}/file?path=${encodeURIComponent("Desktop/Bild ä '1'.bin")}`)).arrayBuffer());
       assert.ok(back.equals(big));
-      assert.notEqual((await ben.request("PUT", `/api/pcs/${pc}/file?path=../../etc/x`, "x")).status, 200);
+      assert.equal(inside(pc, "find ~/Desktop/Ordner -type f | wc -l; stat -c %U ~/Desktop/Ordner; ls -A ~/.cache | grep incoming || echo none"), "2\npc\nnone\n");
+      assert.equal(await send(ben, "Desktop", { "Ordner/neu.txt": Buffer.from("new") }), 200);
+      assert.equal(inside(pc, "find ~/Desktop/Ordner -type f | wc -l"), "3\n");
+      assert.notEqual(await send(ben, "../../etc", { x: Buffer.from("x") }), 200);
       assert.notEqual((await ben.request("GET", `/api/pcs/${pc}/files?path=../../etc`)).status, 200);
       await ben.request("GET", `/api/pcs/${pc}/file?path=../../etc/passwd`).then((r) => r.text()).then((t) => assert.doesNotMatch(t, /root:/), () => {});
     });
@@ -426,14 +444,17 @@ E`);
     });
     inside(pc, "pkill -x xfce4-terminal; true");
     await step("an interrupted upload leaves nothing behind", async () => {
-      const path = `/api/pcs/${pc}/file?path=broken.bin`;
+      const path = (name: string) => `/api/pcs/${pc}/incoming/${name}?folder=&at=0&total=5000000`, part = Buffer.from(await pack([{ path: "broken.bin", file: new File([new Uint8Array(4_000_000)], "broken.bin") }]).arrayBuffer()).subarray(0, 300_000);
       await new Promise<void>((done) => {
-        const upload = rawRequest(base + path, { method: "PUT", headers: { cookie: ben.cookie, "Content-Length": 5_000_000 } });
+        const upload = rawRequest(base + path("cut"), { method: "PUT", headers: { cookie: ben.cookie, "Content-Length": 5_000_000 } });
         upload.on("error", () => done());
-        upload.write(Buffer.alloc(300_000), () => setTimeout(() => upload.destroy(), 300));
+        upload.write(part, () => setTimeout(() => upload.destroy(), 300));
       });
+      assert.equal((await ben.request("PUT", path("stopped"), part as any)).status, 200);
+      assert.match(inside(pc, "ls -A ~/.cache"), /incoming/);
+      assert.equal((await ben.request("DELETE", path("stopped"))).status, 200);
       await wait(1200);
-      assert.equal(inside(pc, "ls -A ~ | grep broken || echo none"), "none\n");
+      assert.equal(inside(pc, "ls -A ~ ~/.cache | grep 'broken\\|incoming' || echo none"), "none\n");
     });
     await step("a lost connection releases keys and the screen is still there", async () => {
       const before = benScreen;

@@ -6,6 +6,7 @@ import { createWebSocketStream, WebSocketServer } from "ws";
 import type { MergeChoice, Rules, Settings } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
 import { Helpers } from "./helper.ts";
+import { Incoming } from "./incoming.ts";
 import { cleanName, Pcs } from "./pcs.ts";
 import { Rooms } from "./rooms.ts";
 import { SetupState } from "./setup.ts";
@@ -13,7 +14,7 @@ import { Handover } from "./handover.ts";
 import { Peers } from "./peers.ts";
 import { Stale, Twins } from "./twins.ts";
 import { ShareState } from "./sharing.ts";
-import { MOST_PEOPLE, MOST_SCREENS, same, Store, type StoredPc, type StoredPerson } from "./store.ts";
+import { MOST_COPIES, MOST_PEOPLE, MOST_SCREENS, same, Store, type StoredPc, type StoredPerson } from "./store.ts";
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2",
@@ -22,6 +23,7 @@ const TYPES: Record<string, string> = {
 const JSON_HEAD = { "Content-Type": "application/json", "Cache-Control": "no-store" };
 const BEAT = 20_000;
 const COOKIE = "cloudpc";
+const OWN_ACTIONS = ["", "rules", "link", "off", "people", "screens"];
 
 class Refused extends Error {
   readonly status: number;
@@ -41,6 +43,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
   const share = new ShareState(wire);
   const helpers = new Helpers(rooms, config.addresses);
   const handover = new Handover(pcs);
+  const incoming = new Incoming(pcs);
   const peers = new Peers(() => store.identity(), config.bootstrap);
   const twins = new Twins(store, pcs, peers);
   const paint = pcs.onChange;
@@ -56,7 +59,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     server.emit("connection", channel);
   };
   rooms.twin = (pc) => twins.view(pc);
-  rooms.settings = () => ({ ...store.settings, most: setup.most, card: setup.card, canAutostart });
+  rooms.settings = () => ({ ...store.settings, most: setup.most, card: setup.card, fresh: store.rules(), canAutostart });
   rooms.helper = (person) => helpers.view(person);
   helpers.onChange = () => rooms.changed();
   rooms.sharing = () => share.state;
@@ -151,7 +154,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     rooms.changed();
   }
 
-  function requireMay(person: StoredPerson, pc: StoredPc, what: "copy" | "programs" | "invite", text: string) {
+  function requireMay(person: StoredPerson, pc: StoredPc, what: "copies" | "programs" | "invite", text: string) {
     if (!store.may(person, pc, what)) throw new Refused(403, `The host does not allow guests to ${text} here.`);
   }
 
@@ -161,13 +164,17 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     return number;
   }
 
-  function changeRules(pc: StoredPc, body: Record<string, any>) {
+  function rulesFrom(body: Record<string, any>, before?: Partial<Rules>) {
     const most = setup.most.cpus ? setup.most : { memoryGb: 64, cpus: 64 };
-    const limits = { people: [1, MOST_PEOPLE], screens: [1, MOST_SCREENS], memoryGb: [2, most.memoryGb], cpus: [1, most.cpus] } as const;
-    const next: Partial<Rules> = { ...pc.rules };
-    for (const name of ["people", "screens", "memoryGb", "cpus"] as const) if (body[name] !== undefined) next[name] = numberFrom(body[name], limits[name][0], limits[name][1]);
-    for (const name of ["start", "copy", "programs", "invite", "card", "cardPicture"] as const) if (typeof body[name] === "boolean") next[name] = body[name];
-    pc.rules = next;
+    const limits = { people: [1, MOST_PEOPLE], screens: [0, MOST_SCREENS], copies: [0, MOST_COPIES], memoryGb: [2, most.memoryGb], cpus: [1, most.cpus] } as const;
+    const next: Partial<Rules> = { ...before };
+    for (const name of Object.keys(limits) as (keyof typeof limits)[]) if (body[name] !== undefined) next[name] = numberFrom(body[name], limits[name][0], limits[name][1]);
+    for (const name of ["start", "programs", "invite", "card", "cardPicture"] as const) if (typeof body[name] === "boolean") next[name] = body[name];
+    return next;
+  }
+
+  function changeRules(pc: StoredPc, body: Record<string, any>) {
+    pc.rules = rulesFrom(body, pc.rules);
     if (Array.isArray(body.starts)) {
       for (const other of Object.values(store.state.people)) {
         if (other.host || !other.roots.includes(pc.id)) continue;
@@ -268,7 +275,8 @@ export function createHost(store = new Store(config.data), canAutostart = false)
 
     if (!id && method === "POST") {
       requireHost(person);
-      return reply(response, 200, { id: await pcs.create(cleanName((await bodyOf(request)).name, "My PC"), person.id) });
+      const { name, rules, own } = await bodyOf(request);
+      return reply(response, 200, { id: await pcs.create(cleanName(name, "My PC"), person.id, rulesFrom(rules ?? {}), own === true) });
     }
     if (id === "open" && method === "POST") {
       requireHost(person);
@@ -281,6 +289,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     }
     const pc = requirePc(person, id);
     const owner = store.owns(person, pc);
+    if (pc.own && !OWN_ACTIONS.includes(action)) throw new Refused(409, "This is a Windows PC. That only works on a Linux PC.");
     if (!action && method === "PATCH") {
       if (!owner) throw new Refused(403, "Only the person who made it can rename it.");
       pcs.rename(id, cleanName((await bodyOf(request)).name, pc.name));
@@ -295,6 +304,11 @@ export function createHost(store = new Store(config.data), canAutostart = false)
       requireHost(person);
       changeRules(pcs.get(pc.root), await bodyOf(request));
       await pcs.applyLimits(pc.root);
+      return reply(response, 200, {});
+    }
+    if (action === "restart" && method === "POST") {
+      requireHost(person);
+      await pcs.restart(pc.root);
       return reply(response, 200, {});
     }
     if (action === "link") requireMay(person, pc, "invite", "invite others");
@@ -352,11 +366,11 @@ export function createHost(store = new Store(config.data), canAutostart = false)
       }
       return reply(response, 200, {});
     }
-    if (action === "branch") requireMay(person, pc, "copy", "make copies");
-    if (action === "merge" && !owner) requireMay(person, pc, "copy", "bring copies back");
+    if (action === "branch") requireMay(person, pc, "copies", "make copies");
+    if (action === "merge" && !owner) requireMay(person, pc, "copies", "bring copies back");
     if (action === "programs" && method === "POST") requireMay(person, pc, "programs", "add programs");
     requireStart(person, pc);
-    if (action === "saves" && !owner) requireMay(person, pc, "copy", "go back in time");
+    if (action === "saves" && !owner) requireMay(person, pc, "copies", "go back in time");
     if (action === "on" && method === "POST") {
       await pcs.on(id, (await bodyOf(request)).anyway === true && person.host);
       return reply(response, 200, {});
@@ -399,6 +413,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     if (action === "helper") {
       if (method === "POST") {
         const { text, part } = await bodyOf(request);
+        if (!Number.isInteger(part) && !store.screensFor(person, pc)) throw new Refused(403, "The host does not allow more screens here.");
         helpers.start(person.id, person.name, id, String(text ?? ""), Number.isInteger(part) ? part : null);
       }
       else if (method === "DELETE") helpers.stop(person.id);
@@ -408,14 +423,18 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     if (action === "files" && method === "GET") {
       return reply(response, 200, await (await pcs.on(id)).call({ op: "list", path: url.searchParams.get("path") ?? "" }));
     }
+    if (action === "incoming") {
+      const name = `${person.id}/${extra}`, folder = url.searchParams.get("folder") ?? "";
+      if (method === "DELETE") incoming.drop(name);
+      else if (method === "PUT") {
+        if (folder.includes("\0")) throw new Refused(400, "Choose a folder first.");
+        await incoming.take(name, id, { folder, at: numberFrom(url.searchParams.get("at"), 0, config.uploadLimit), total: numberFrom(url.searchParams.get("total"), 1, config.uploadLimit) }, request);
+      } else throw new Refused(404, "Not found.");
+      return reply(response, 200, {});
+    }
     if (action === "file") {
       const path = url.searchParams.get("path") ?? "";
       if (!path || path.includes("\0")) throw new Refused(400, "Choose a file first.");
-      if (method === "PUT") {
-        if (Number(request.headers["content-length"] ?? 0) > config.uploadLimit) throw new Refused(413, "This file is larger than 4 GB.");
-        await pcs.upload(id, path, request, request.headers["content-length"] ?? "");
-        return reply(response, 200, {});
-      }
       const folder = url.searchParams.get("folder") === "1";
       const name = (path.split("/").pop() || "home") + (folder ? ".tar.gz" : "");
       return sendDownload(response, name, () => pcs.download(id, path, response));
