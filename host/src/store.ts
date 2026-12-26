@@ -56,6 +56,7 @@ interface State {
   people: Record<string, StoredPerson>;
   settings?: Partial<Settings>;
   homeOpen?: boolean;
+  image?: string;
   identity?: string;
 }
 

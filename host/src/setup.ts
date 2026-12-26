@@ -30,36 +30,42 @@ function imageTag() {
 
 export class SetupState {
   readonly image = imageTag();
-  state: Setup = { docker: "checking", image: "missing", progress: 0, step: "" };
+  state: Setup;
   onChange = () => {};
   most = { memoryGb: 0, cpus: 0 };
   card: Card = { name: "", picture: false };
   private cardArguments: string[] = [];
   private looking: Promise<void> | null = null;
+  private checking: Promise<void> | null = null;
   private building = false;
   private wokenAt = 0;
 
-  async check() {
+  // Docker needs a moment to answer, so the page starts with what was true the last time.
+  constructor(known?: string) {
+    this.state = { docker: "checking", image: known === this.image ? "ready" : "missing", progress: 0, step: "" };
+  }
+
+  check() {
+    return (this.checking ??= this.ask().finally(() => (this.checking = null)));
+  }
+
+  private async ask() {
     try {
       await docker(["version", "--format", "{{.Server.Version}}"]);
-      this.set({ docker: "ready" });
     } catch (problem) {
       const missing = /ENOENT/.test((problem as Error).message);
       this.set({ docker: missing ? "missing" : Date.now() - this.wokenAt < WAKE_TIME ? "starting" : "off" });
       return;
     }
+    const found = await docker(["image", "inspect", this.image, "--format", "ok"]).then(() => true, () => false);
+    if (this.building) this.set({ docker: "ready" });
+    else if (found) this.set({ docker: "ready", image: "ready", progress: 1, step: "" });
+    else this.set({ docker: "ready", image: this.state.image === "failed" ? "failed" : "missing" });
+    if (this.state.image === "ready") this.lookForCard();
     if (!this.most.cpus) {
       const [memory, cpus] = (await docker(["info", "--format", "{{.MemTotal}} {{.NCPU}}"]).catch(() => "")).split(" ").map(Number);
       if (memory && cpus) this.most = { memoryGb: Math.max(2, Math.floor(memory / 2 ** 30)), cpus };
       this.onChange();
-    }
-    if (this.building) return;
-    try {
-      await docker(["image", "inspect", this.image, "--format", "ok"]);
-      this.set({ image: "ready", progress: 1, step: "" });
-      this.lookForCard();
-    } catch {
-      if (this.state.image !== "failed") this.set({ image: "missing" });
     }
   }
 

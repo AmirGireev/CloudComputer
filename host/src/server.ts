@@ -34,7 +34,7 @@ class Refused extends Error {
 }
 
 export function createHost(store = new Store(config.data), canAutostart = false) {
-  const setup = new SetupState();
+  const setup = new SetupState(store.state.image);
   const pcs = new Pcs(store, () => {
     if (setup.state.image !== "ready") throw new Error("Linux is not set up yet.");
     return setup.image;
@@ -70,7 +70,13 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     rooms.changed();
     twins.changed();
   };
-  setup.onChange = () => rooms.changed();
+  setup.onChange = () => {
+    if (setup.state.docker === "ready" && setup.state.image === "ready" && store.state.image !== setup.image) {
+      store.state.image = setup.image;
+      store.save();
+    }
+    rooms.changed();
+  };
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 4_000_000, perMessageDeflate: false });
 
   const guests = new WeakMap<object, StoredPerson>();
@@ -254,7 +260,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
       requireHost(person);
       if (method === "POST" && id === "docker") setup.wake();
       else if (method === "POST") void setup.build();
-      else await setup.check();
+      else void setup.check();
       return done(setup.state);
     }
     if (area === "share" && method === "POST") {

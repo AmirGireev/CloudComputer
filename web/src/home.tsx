@@ -32,7 +32,7 @@ export function Home({ go }: { go: (path: string) => void }) {
       const next = await api<Setup>("GET", "setup").catch(() => null);
       if (stopped) return;
       setSetup(next);
-      timer = window.setTimeout(check, next?.docker === "ready" && next.image === "ready" ? 15_000 : 1500);
+      timer = window.setTimeout(check, next?.docker === "ready" && next.image === "ready" ? 15_000 : next?.docker === "checking" ? 300 : 1500);
     };
     void check();
     return () => {
@@ -42,7 +42,7 @@ export function Home({ go }: { go: (path: string) => void }) {
   }, [me?.host]);
 
   if (!state || !me) return <main className="home"><Backdrop /><p>Connecting</p></main>;
-  const linux = !me.host || (setup?.docker === "ready" && setup.image === "ready");
+  const linux = !me.host || (setup?.image === "ready" && (setup.docker === "ready" || setup.docker === "checking"));
   const roots = state.pcs.filter((pc) => !pc.parent && (linux || pc.own)).sort((a, b) => Number(b.status === "on") - Number(a.status === "on") || a.createdAt - b.createdAt);
   return (
     <main className="home">
