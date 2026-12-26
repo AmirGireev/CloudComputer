@@ -15,12 +15,14 @@ PANEL = "xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
 DONE = f"{HOME}/.config/cloudpc/look"
 PLACED = "/usr/local/share/cloudpc/desktop"
 PLACES = ("/usr/local/share/applications", "/usr/share/applications")
-DESKTOP = ("google-chrome", "com.microsoft.VSCode", "ai.storyteller.wordcraft", "ai.storyteller.gridcraft", "ai.storyteller.deckcraft", "ai.storyteller.pdfcraft")
+DESKTOP = ("google-chrome", "com.microsoft.VSCode", "ai.storyteller.wordcraft", "ai.storyteller.gridcraft", "ai.storyteller.deckcraft")
+NEVER = ("ai.storyteller.pdfcraft", "vlc", "xarchiver")
 DOCK = {"showWindowCount": "true", "indicatorStyle": "2", "inactiveIndicatorStyle": "2", "forceIconSize": "true", "iconSize": "36"}
 MENU = {"button-icon": ("string", f"{LOOK}/search.svg"), "custom-menu-file": ("string", f"{LOOK}/programs.menu"), "default-category": ("int", "2")}
 CLOCK = {"mode": ("uint", "2"), "digital-layout": ("uint", "1"), "digital-time-format": ("string", "%H:%M"), "digital-date-format": ("string", "%a %d. %b"), "digital-time-font": ("string", "Inter Medium 14"), "digital-date-font": ("string", "Inter 9")}
 CORNER = {"position": ("string", "p=4;x=0;y=0"), "position-locked": ("bool", "true"), "length": ("double", "1"), "length-adjust": ("bool", "true"), "size": ("uint", "64"), "icon-size": ("uint", "24")}
-LAYOUT = "2\n"
+LAYOUT = "3\n"
+FOLDERS = f'XDG_DESKTOP_DIR="$HOME/Desktop"\nXDG_DOWNLOAD_DIR="$HOME/Downloads"\nXDG_DOCUMENTS_DIR="$HOME/Documents"\nXDG_TEMPLATES_DIR="{LOOK}/templates"\n'
 WARM = (
     "/opt/google/chrome/chrome", "/opt/google/chrome/*.pak", "/opt/google/chrome/*.bin", "/opt/google/chrome/*.dat", "/opt/google/chrome/locales/en-US.pak",
     "/usr/bin/wordcraft", "/usr/share/code/code", "/usr/share/code/*.pak", "/usr/share/code/*.dat", "/usr/share/code/*.bin",
@@ -53,6 +55,10 @@ def with_values(text, values):
     for name, value in values.items():
         text = re.sub(rf"^{name}=.*\n?", "", text, flags=re.M).rstrip("\n") + f"\n{name}={value}\n"
     return re.sub(r"\n{3,}", "\n\n", text)
+
+
+def without_pins(text):
+    return re.sub(r"^pinned=.*", lambda pins: re.sub("|".join(f"{re.escape(name)};" for name in NEVER), "", pins[0]), text, flags=re.M)
 
 
 def set_property(parent, name, kind, value=None, values=()):
@@ -94,12 +100,16 @@ def prepare():
         if own and read(DONE) == LAYOUT:
             continue
         dock, menu = f"{root}/xfce4/panel/docklike-3.rc", f"{root}/xfce4/panel/whiskermenu-2.rc"
-        write(dock, with_values(read(dock) or read("/etc/skel/.config/xfce4/panel/docklike-3.rc") or "[user]\n", DOCK), own)
+        write(dock, without_pins(with_values(read(dock) or read("/etc/skel/.config/xfce4/panel/docklike-3.rc") or "[user]\n", DOCK)), own)
         if os.path.exists(menu):
             write(menu, with_values(read(menu), {name: value for name, (_, value) in MENU.items()}), own)
         panel = f"/etc/xdg/{PANEL}" if not own else f"{root}/{PANEL}"
         if text := read(panel):
             write(panel, with_dock(text), own)
+    if not os.path.exists(folders := f"{HOME}/.config/user-dirs.dirs"):
+        write(folders, FOLDERS, True)
+    if read(DONE) != LAYOUT:
+        drop_shortcuts()
     write(DONE, LAYOUT, True)
 
 
@@ -113,11 +123,37 @@ def place():
     write(PLACED, "Programs were put on the desktop once.\n")
     os.makedirs(f"{HOME}/Desktop", exist_ok=True)
     for name in DESKTOP:
-        source, target = launcher(f"{name}.desktop"), f"{HOME}/Desktop/{name}.desktop"
-        if source and not os.path.lexists(target):
-            shutil.copyfile(source, target)
-            os.chmod(target, 0o755)
-            os.chown(target, 1000, 1000)
+        pin(f"{name}.desktop")
+
+
+def pin(name):
+    source, target = launcher(name), f"{HOME}/Desktop/{name}"
+    if not source or os.path.lexists(target):
+        return False
+    shutil.copyfile(source, target)
+    os.chmod(target, 0o755)
+    os.chown(target, 1000, 1000)
+    return True
+
+
+def pin_programs(packages):
+    """Puts what was just installed on the desktop, one icon for each package."""
+    done = False
+    for package in packages:
+        listed = subprocess.run(["dpkg", "-L", package], capture_output=True, text=True).stdout.splitlines()
+        names = [os.path.basename(path) for path in listed if re.fullmatch(r"/usr/share/applications/[^/]+\.desktop", path)]
+        names = names or [name for name in (f"{package}.desktop",) if launcher(name)]
+        shown = [name for name in names if name[:-8] not in NEVER and not re.search(r"^(NoDisplay|Hidden|Terminal)=true", read(launcher(name) or ""), re.M | re.I)]
+        if shown:
+            done = pin(min(shown, key=lambda name: (package.split("-")[0] not in name.lower(), len(name)))) or done
+    return done
+
+
+def drop_shortcuts():
+    for name in NEVER:
+        path = f"{HOME}/Desktop/{name}.desktop"
+        if os.path.isfile(path) and read(path) == read(launcher(f"{name}.desktop") or ""):
+            os.remove(path)
 
 
 def trust():

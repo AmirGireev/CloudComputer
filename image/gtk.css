@@ -11,3 +11,9 @@ entry:focus { border-color: #c2456b; box-shadow: none; }
 tooltip, tooltip.background, tooltip decoration { border-radius: 0; box-shadow: none; }
 #clock-button { padding: 0 12px; }
 #whiskermenu-window, #whiskermenu-window > * { background-color: #fcfbfc; border: none; border-radius: 0; box-shadow: none; }
+menu, .menu, .context-menu, .background > menu, .background.csd > menu { padding: 6px; background-color: #fdfbfc; border: 1px solid #dccfd5; border-radius: 0; box-shadow: none; color: #2b2529; }
+menu menuitem, .menu menuitem { min-height: 24px; padding: 4px 14px 4px 8px; border-radius: 7px; }
+menu menuitem:hover, .menu menuitem:hover { background-color: #f3dde5; color: #2b2529; }
+menu separator, .menu separator { margin: 5px 8px; background-color: #ece2e6; min-height: 1px; }
+menu decoration, .menu decoration, .context-menu decoration, .csd.popup decoration { border-radius: 0; box-shadow: none; }
+menu menuitem image { margin-right: 6px; }
