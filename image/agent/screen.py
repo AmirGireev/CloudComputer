@@ -8,9 +8,10 @@ import struct
 
 from PIL import Image
 from Xlib import X, Xatom, display, error
-from Xlib.ext import shape as outline, xfixes
+from Xlib.ext import xfixes
 from Xlib.protocol import event as xevent
 
+import bars
 import card
 import carry
 import docks
@@ -25,7 +26,6 @@ from rfb import RfbInput
 UID, HOME = 1000, "/home/pc"
 RUN = "/run/cloudpc"
 PULSE = f"unix:{RUN}/sound"
-DOCK_GAP, DOCK_RADIUS, MENU_RADIUS = 7, 16, 14
 MOST_PARTS = 4
 PART = 16
 
@@ -42,14 +42,6 @@ def fitting(width, height):
     return even(width, 320, 3840), even(height, 320, 2160)
 
 
-def round_rows(width, height, radius, top=0):
-    rows = []
-    for y in range(radius):
-        cut = round(radius - (radius * radius - (radius - y - 0.5) ** 2) ** 0.5)
-        rows += [(cut, top + y, width - 2 * cut, 1), (cut, top + height - 1 - y, width - 2 * cut, 1)]
-    return [*rows, (0, top + radius, width, height - 2 * radius)]
-
-
 class Screen:
     def __init__(self, number, person, width, height, phone, emit):
         self.number, self.person, self.phone, self.emit = number, person, phone, emit
@@ -60,7 +52,7 @@ class Screen:
         self.rfb, self.arbiter = RfbInput(), Arbiter(self)
         self.inputs, self.tasks = asyncio.Queue(), []
         self.carrying = False
-        self.shape, self.windows, self.clip, self.rounded, self.hands = None, set(), None, {}, {}
+        self.shape, self.windows, self.clip, self.hands = None, set(), None, {}
         self.loop = asyncio.get_running_loop()
 
     def env(self):
@@ -111,7 +103,7 @@ class Screen:
         self.root = self.watch.screen().root
         self.root.change_attributes(event_mask=X.PropertyChangeMask | X.StructureNotifyMask)
         self.watch.xfixes_select_cursor_input(self.root, xfixes.XFixesDisplayCursorNotifyMask)
-        self.hand = await asyncio.to_thread(looks.hand, self.display)
+        self.bars = await asyncio.to_thread(bars.Bars, self)
         self.clipboard = self.watch.intern_atom("CLIPBOARD")
         self.watch.xfixes_select_selection_input(self.root, self.clipboard, xfixes.XFixesSetSelectionOwnerNotifyMask)
         self.drag = self.watch.intern_atom("XdndSelection")
@@ -120,12 +112,12 @@ class Screen:
         self.loop.add_reader(self.watch.fileno(), self._events)
         self.tasks.append(asyncio.create_task(self._work()))
         await self.sound()
-        await self.spawn("dbus-run-session", "--", "sh", "-c", 'echo "$DBUS_SESSION_BUS_ADDRESS" > "$XDG_RUNTIME_DIR/bus"; python3 /opt/cloudpc/agent/looks.py trust & ' + wall + 'exec /opt/cloudpc/session.sh')
+        await self.spawn("dbus-run-session", "--", "sh", "-c", 'echo "$DBUS_SESSION_BUS_ADDRESS" > "$XDG_RUNTIME_DIR/bus"; python3 /opt/cloudpc/agent/looks.py trust & ' + wall + 'exec bash /opt/cloudpc/agent/look/session.sh')
         self._read_shape()
 
     def _first_wall(self):
         try:
-            return walls.begin(self.number)
+            return walls.begin()
         except Exception as problem:
             print("the background stays as it was:", repr(problem), flush=True)
             return ""
@@ -165,7 +157,6 @@ class Screen:
 
     async def stop(self):
         self.quiet()
-        walls.take_down(self.number)
         self.loop.remove_reader(self.watch.fileno())
         for task in self.tasks:
             task.cancel()
@@ -219,7 +210,7 @@ class Screen:
     async def pointer(self, x, y, buttons):
         if not buttons:
             self.carrying = False
-        self.rfb.pointer(x, y, buttons)
+        self.rfb.pointer(x, y, self.bars.allowed(x, y, buttons))
 
     async def key(self, sym, down):
         self.rfb.key(sym, down)
@@ -251,7 +242,6 @@ class Screen:
         free = [part for part in range(MOST_PARTS) if part not in self.parts]
         if not free:
             raise ValueError(f"nobody can have more than {MOST_PARTS} screens")
-        walls.draw(self.number, free[0])
         await self._hang([*self.parts, free[0]])
         await self._resize({**self.parts, free[0]: fitting(width, height)})
         self.tasks.append(asyncio.create_task(self._dock()))
@@ -260,13 +250,12 @@ class Screen:
     async def remove_part(self, part):
         if part in self.parts and len(self.parts) > 1:
             await self._resize({number: size for number, size in self.parts.items() if number != part})
-            walls.take_down(self.number, part)
             await self._hang(self.parts)
             self.tasks.append(asyncio.create_task(self._dock()))
 
     async def _hang(self, parts):
         if run := docks.helper(self):
-            await walls.hang(run, self.number, parts)
+            await walls.hang(run, parts)
 
     async def _dock(self):
         async with self.docking:
@@ -449,8 +438,10 @@ class Screen:
                     self.carrying = True
                 else:
                     clip = True
-            elif e.type == X.ConfigureNotify and e.window.id in self.rounded:
+            elif e.type == X.ConfigureNotify and e.window.id in self.bars.known:
                 moved.add(e.window.id)
+            elif e.type == X.ButtonPress and e.detail == 1:
+                self.bars.pressed(e.window.id)
             elif e.type == X.PropertyNotify and self.watch.get_atom_name(e.atom) == "_NET_CLIENT_LIST":
                 windows = True
         if shape:
@@ -458,83 +449,18 @@ class Screen:
         if clip:
             asyncio.create_task(self._read_clip())
         if windows:
-            self._find_round()
-        for window in moved & self.rounded.keys():
-            try:
-                self._round(window)
-            except (error.XError, AttributeError):
-                continue
+            self.bars.find(set(self._clients()))
+        for window in moved & self.bars.known.keys():
+            self.bars.moved(window)
         if windows or moved:
-            self.loop.call_later(0.3, self._show_hands)
+            self.loop.call_later(0.3, self.bars.show_hands)
         if windows and self.phone:
             self._fill_phone()
 
-    def _find_round(self):
-        current = set(self._clients())
-        self.rounded = {number: size for number, size in self.rounded.items() if number in current}
-        for number in current - self.rounded.keys():
-            window = self.watch.create_resource_object("window", number)
-            try:
-                name = window.get_wm_class() or ("", "")
-            except error.XError:
-                continue
-            if name[1] in ("Xfce4-panel", "Wrapper-2.0"):
-                window.change_attributes(event_mask=X.StructureNotifyMask)
-                self._round_again(number)
-                self.loop.call_later(0.8, self._round_again, number, True)
-
-    def _round_again(self, number, known=False):
-        if known and number not in self.rounded:
-            return
-        self.rounded[number] = None
-        try:
-            self._round(number)
-        except (error.XError, AttributeError):
-            pass
-
-    def _show_hands(self):
-        # The pointer turns into a hand over the bar at the bottom, its plugins are windows inside of it.
-        def buttons(window):
-            for child in window.query_tree().children:
-                if (child.get_wm_class() or ("", ""))[1] == "Wrapper-2.0":
-                    child.change_attributes(cursor=self.hand)
-                buttons(child)
-
-        for number in self.rounded if self.hand else ():
-            try:
-                buttons(self.watch.create_resource_object("window", number))
-            except (error.XError, AttributeError):
-                continue
-        self.watch.flush()
-
     def open_menu(self, part):
-        docks = []
-        for number in self.rounded:
-            window = self.watch.create_resource_object("window", number)
-            try:
-                place, size, name = self.root.translate_coords(window, 0, 0), window.get_geometry(), window.get_wm_class() or ("", "")
-            except (error.XError, AttributeError):
-                continue
-            if name[1] == "Xfce4-panel" and self.left(part) <= place.x < self.left(part) + self.parts[part][0]:
-                docks.append((place.x + 14 + size.height // 3, place.y + size.height // 2))
-        for buttons in (0, 1, 0) if docks else ():
-            self.rfb.pointer(*min(docks), buttons)
-
-    def _round(self, number):
-        window = self.watch.create_resource_object("window", number)
-        size, widths = window.get_geometry(), {width for width, _ in self.parts.values()}
-        if self.rounded.get(number) == (size.width, size.height, widths):
-            return
-        self.rounded[number] = (size.width, size.height, widths)
-        kind = window.get_full_property(self.watch.intern_atom("_NET_WM_WINDOW_TYPE"), Xatom.ATOM)
-        dock = bool(kind) and self.watch.intern_atom("_NET_WM_WINDOW_TYPE_DOCK") in kind.value
-        gap, radius = (DOCK_GAP, DOCK_RADIUS) if dock else (0, MENU_RADIUS)
-        plain = dock and size.width in widths or min(size.width, size.height - 2 * gap) < 2 * radius
-        rows = [(0, 0, size.width, size.height)] if plain else round_rows(size.width, size.height - 2 * gap, radius, gap)
-        if dock and not plain and size.width < 200:
-            rows = [] if min(widths) < 720 else round_rows(size.width - gap, size.height - 2 * gap, radius, gap)
-        window.shape_rectangles(outline.SO.Set, outline.SK.Bounding, 0, 0, 0, rows)
-        self.watch.flush()
+        place = self.bars.search_at(part)
+        for buttons in (0, 1, 0) if place else ():
+            self.rfb.pointer(*place, buttons)
 
     def _read_shape(self):
         image = self.watch.xfixes_get_cursor_image(self.root)
@@ -551,6 +477,7 @@ class Screen:
             self.windows = set()
             self._fill_phone()
         self.phone = phone
+        self.bars.all_again()
 
     def _fill_phone(self):
         atom, current = self.watch.intern_atom, set(self._clients())

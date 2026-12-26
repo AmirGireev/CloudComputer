@@ -16,6 +16,7 @@ import incoming
 import looks
 import media
 import twin
+import walls
 import wire
 from hands import Hands
 from screen import HOME, RUN, UID, Screen
@@ -23,7 +24,7 @@ from screen import HOME, RUN, UID, Screen
 TOKEN = os.environ["CLOUDPC_TOKEN"]
 NAME = os.environ["CLOUDPC_ID"]
 MAX_SCREENS = 8
-VERSION = 8
+VERSION = 9
 SAVE_EVERY = int(os.environ.get("CLOUDPC_SAVE_EVERY", "300"))
 NO_QUESTIONS = """<?xml version="1.0" encoding="UTF-8"?>
 <channel name="displays" version="1.0">
@@ -95,6 +96,9 @@ class Agent:
             known = await work(card.use, m["programs"], m["picture"])
             media.pace.card = card.state["picture"]
             return known
+        if op == "wall":
+            walls.use(m["name"])
+            return await work(walls.shown)
         if op == "list":
             return await work(files.listing, m["path"])
         if op == "install":

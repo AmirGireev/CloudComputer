@@ -1,12 +1,16 @@
-# Gives every extra screen of a person its own dock.
+# Keeps the dock and the clock of every screen where they belong and pins programs to the dock.
 import asyncio
+import glob
 import os
 import re
+import subprocess
+import sys
 
 import looks
 
 CONFIG = "/home/pc/.config/xfce4"
 SAVED = f"{CONFIG}/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
+OWN = f"{CONFIG}/panel/docklike-3.rc"
 
 
 def forget():
@@ -19,17 +23,11 @@ def forget():
 
 def settings(monitor):
     corner, dock, plugins = 2 * monitor + 1, 2 * monitor + 2, 10 * monitor
-    yield f"/panels/panel-{corner}/output-name", "string", f"VNC-{monitor}"
-    for name, (kind, value) in looks.CORNER.items():
-        yield f"/panels/panel-{corner}/{name}", kind, value
+    for number, values in ((corner, looks.CORNER), (dock, looks.dock_values())):
+        yield f"/panels/panel-{number}/output-name", "string", f"VNC-{monitor}"
+        for name, (kind, value) in values.items():
+            yield f"/panels/panel-{number}/{name}", kind, value
     yield f"/panels/panel-{corner}/plugin-ids", "int", str(plugins + 6)
-    yield f"/panels/panel-{dock}/output-name", "string", f"VNC-{monitor}"
-    yield f"/panels/panel-{dock}/position-locked", "bool", "true"
-    yield f"/panels/panel-{dock}/position", "string", "p=10;x=0;y=0"
-    yield f"/panels/panel-{dock}/length", "double", "1"
-    yield f"/panels/panel-{dock}/length-adjust", "bool", "true"
-    yield f"/panels/panel-{dock}/size", "uint", "64"
-    yield f"/panels/panel-{dock}/icon-size", "uint", "42"
     yield f"/panels/panel-{dock}/plugin-ids", "int", *(str(plugins + n) for n in (2, 3))
     for number, name in ((2, "whiskermenu"), (3, "docklike"), (6, "clock")):
         yield f"/plugins/plugin-{plugins + number}", "string", name
@@ -37,13 +35,13 @@ def settings(monitor):
         yield f"/plugins/plugin-{plugins + 6}/{name}", kind, value
 
 
+def command(path, kind, *values):
+    several = ["-a"] if path.endswith(("plugin-ids", "/panels")) else []
+    return ["xfconf-query", "-c", "xfce4-panel", "-p", path, "-n", *several, *(part for value in values for part in ("-t", kind, "-s", value))]
+
+
 def copy_looks(monitors):
-    own = f"{CONFIG}/panel/docklike-3.rc"
-    dock = looks.read(own if os.path.exists(own) else "/etc/skel/.config/xfce4/panel/docklike-3.rc") or "[user]\n"
-    if "onlyDisplayScreen" not in dock:
-        dock = dock.rstrip() + "\nonlyDisplayScreen=true\n"
-        looks.write(own, dock, True)
-    menu = looks.read("/etc/skel/.config/xfce4/panel/whiskermenu-2.rc")
+    dock, menu = looks.read(OWN), looks.read("/etc/skel/.config/xfce4/panel/whiskermenu-2.rc")
     for monitor in range(1, monitors):
         looks.write(f"{CONFIG}/panel/docklike-{10 * monitor + 3}.rc", dock, True)
         if menu:
@@ -68,12 +66,41 @@ async def arrange(screen, monitors):
     if not run:
         return
     await asyncio.to_thread(copy_looks, monitors)
-
-    def change(path, kind, *values):
-        several = ["-a"] if path.endswith(("plugin-ids", "/panels")) else []
-        return run("xfconf-query", "-c", "xfce4-panel", "-p", path, "-n", *several, *(part for value in values for part in ("-t", kind, "-s", value)))
-
     for monitor in range(1, monitors):
-        await asyncio.gather(*(change(*setting) for setting in settings(monitor)))
-    await change("/panels", "int", *(str(number) for number in range(1, 2 * monitors + 1)))
+        await asyncio.gather(*(run(*command(*setting)) for setting in settings(monitor)))
+    await run(*command("/panels", "int", *(str(number) for number in range(1, 2 * monitors + 1))))
     await run("xfce4-panel", "--restart")
+
+
+def change_all(values):
+    for path in glob.glob(f"{CONFIG}/panel/docklike-*.rc"):
+        looks.write(path, looks.with_values(looks.read(path), values))
+
+
+def pin(name):
+    if not re.fullmatch(r"[\w.+-]+", name):
+        return
+    pins = [one for one in looks.values_of(OWN).get("pinned", "").split(";") if one]
+    pins = [one for one in pins if one != name] if name in pins else [*pins, name]
+    change_all({"pinned": "".join(f"{one};" for one in pins)})
+    looks.write(looks.CHOSEN, looks.read(looks.CHOSEN))
+
+
+def choose(name, value):
+    chosen = {**looks.chosen(), name: value}
+    if value not in {"side": looks.SIDES, "size": looks.SIZES}.get(name, ()):
+        return
+    text = "".join(f"{key}={chosen[key]}\n" for key in ("side", "size"))
+    change_all({"iconSize": looks.SIZES[chosen["size"]][1]})
+    looks.write(looks.CHOSEN, text)
+    for bus in glob.glob("/run/cloudpc/[0-9]*/bus"):
+        env = {**os.environ, "DBUS_SESSION_BUS_ADDRESS": looks.read(bus).strip()}
+        ask = lambda *command: subprocess.run(command, env=env, capture_output=True, text=True).stdout
+        docks = [int(number) for number in re.findall(r"^\d+$", ask("xfconf-query", "-c", "xfce4-panel", "-p", "/panels"), re.M) if int(number) % 2 == 0]
+        for dock in docks:
+            for key, (kind, wanted) in looks.dock_values().items():
+                ask(*command(f"/panels/panel-{dock}/{key}", kind, wanted))
+
+
+if __name__ == "__main__":
+    {"pin": pin, "set": choose}[sys.argv[1]](*sys.argv[2:])

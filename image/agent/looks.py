@@ -13,15 +13,22 @@ LOOK = "/opt/cloudpc/agent/look"
 STYLE = "/usr/share/themes/CloudPC/gtk-3.0/gtk.css"
 PANEL = "xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
 DONE = f"{HOME}/.config/cloudpc/look"
+CHOSEN = f"{HOME}/.config/cloudpc/dock"
 PLACED = "/usr/local/share/cloudpc/desktop"
 PLACES = ("/usr/local/share/applications", "/usr/share/applications")
 DESKTOP = ("google-chrome", "com.microsoft.VSCode", "ai.storyteller.wordcraft", "ai.storyteller.gridcraft", "ai.storyteller.deckcraft")
 NEVER = ("ai.storyteller.pdfcraft", "vlc", "xarchiver")
-DOCK = {"showWindowCount": "true", "indicatorStyle": "2", "inactiveIndicatorStyle": "2", "forceIconSize": "true", "iconSize": "36"}
+DOCK = {"showWindowCount": "true", "indicatorStyle": "2", "inactiveIndicatorStyle": "2", "forceIconSize": "true", "onlyDisplayScreen": "true"}
 MENU = {"button-icon": ("string", f"{LOOK}/search.svg"), "custom-menu-file": ("string", f"{LOOK}/programs.menu"), "default-category": ("int", "2")}
-CLOCK = {"mode": ("uint", "2"), "digital-layout": ("uint", "1"), "digital-time-format": ("string", "%H:%M"), "digital-date-format": ("string", "%a %d. %b"), "digital-time-font": ("string", "Inter Medium 14"), "digital-date-font": ("string", "Inter 9")}
-CORNER = {"position": ("string", "p=4;x=0;y=0"), "position-locked": ("bool", "true"), "length": ("double", "1"), "length-adjust": ("bool", "true"), "size": ("uint", "64"), "icon-size": ("uint", "24")}
-LAYOUT = "3\n"
+CLOCK = {"mode": ("uint", "2"), "tooltip-format": ("string", ""), "digital-layout": ("uint", "1"), "digital-time-format": ("string", "%H:%M"), "digital-date-format": ("string", "%a %d. %b"), "digital-time-font": ("string", "Inter Medium 14"), "digital-date-font": ("string", "Inter 9")}
+FLOATING = {"position-locked": ("bool", "true"), "length": ("double", "1"), "length-adjust": ("bool", "true"), "disable-struts": ("bool", "true"), "autohide-behavior": ("uint", "0")}
+CORNER = {**FLOATING, "position": ("string", "p=4;x=0;y=0"), "mode": ("uint", "0"), "size": ("uint", "64"), "icon-size": ("uint", "24")}
+SIDES = {"bottom": ("p=10;x=0;y=0", "0"), "left": ("p=7;x=0;y=0", "1"), "right": ("p=3;x=0;y=0", "1"), "top": ("p=9;x=0;y=0", "0")}
+SIZES = {"small": ("54", "30"), "medium": ("64", "36"), "large": ("76", "46")}
+LAYOUT = "4\n"
+SHORTCUTS = "xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml"
+# They only offer what breaks the dock, the size of the screen or hides windows on a desktop that nobody can reach.
+HIDDEN = ("panel-preferences", "panel-desktop-handler", "vim", "xfce-display-settings", "xfce-workspaces-settings", "xfce-wmtweaks-settings", "xfce4-settings-editor")
 FOLDERS = f'XDG_DESKTOP_DIR="$HOME/Desktop"\nXDG_DOWNLOAD_DIR="$HOME/Downloads"\nXDG_DOCUMENTS_DIR="$HOME/Documents"\nXDG_TEMPLATES_DIR="{LOOK}/templates"\n'
 WARM = (
     "/opt/google/chrome/chrome", "/opt/google/chrome/*.pak", "/opt/google/chrome/*.bin", "/opt/google/chrome/*.dat", "/opt/google/chrome/locales/en-US.pak",
@@ -57,6 +64,26 @@ def with_values(text, values):
     return re.sub(r"\n{3,}", "\n\n", text)
 
 
+def values_of(path):
+    return dict(line.split("=", 1) for line in read(path).splitlines() if "=" in line)
+
+
+def chosen():
+    found = values_of(CHOSEN)
+    side, size = found.get("side"), found.get("size")
+    return {"side": side if side in SIDES else "bottom", "size": size if size in SIZES else "medium"}
+
+
+def dock_values():
+    choice = chosen()
+    (position, mode), (size, icon) = SIDES[choice["side"]], SIZES[choice["size"]]
+    return {**FLOATING, "position": ("string", position), "mode": ("uint", mode), "size": ("uint", size), "icon-size": ("uint", icon)}
+
+
+def with_pin(text, name):
+    return re.sub(r"^pinned=.*", lambda pins: pins[0] if f"{name};" in pins[0] else f"{pins[0].rstrip(';')};{name};", text, flags=re.M)
+
+
 def without_pins(text):
     return re.sub(r"^pinned=.*", lambda pins: re.sub("|".join(f"{re.escape(name)};" for name in NEVER), "", pins[0]), text, flags=re.M)
 
@@ -76,40 +103,66 @@ def set_property(parent, name, kind, value=None, values=()):
     return place
 
 
-def with_dock(text):
+def with_dock(text, clock=True):
     top = tree.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", text))
     panels, plugins = set_property(top, "panels", "array", values=[1, 2]), set_property(top, "plugins", "empty")
     corner = set_property(panels, "panel-1", "empty")
     for name, (kind, value) in CORNER.items():
         set_property(corner, name, kind, value)
     set_property(corner, "plugin-ids", "array", values=[5, 6])
-    set_property(set_property(panels, "panel-2", "empty"), "plugin-ids", "array", values=[2, 3])
+    dock = set_property(panels, "panel-2", "empty")
+    for name, (kind, value) in dock_values().items():
+        set_property(dock, name, kind, value)
+    set_property(dock, "plugin-ids", "array", values=[2, 3])
     set_property(plugins, "plugin-5", "string", "systray")
     for name, (kind, value) in MENU.items():
         set_property(set_property(plugins, "plugin-2", "string", "whiskermenu"), name, kind, value)
-    for name, (kind, value) in CLOCK.items():
+    for name, (kind, value) in CLOCK.items() if clock else ():
         set_property(set_property(plugins, "plugin-6", "string", "clock"), name, kind, value)
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + tree.tostring(top, encoding="unicode") + "\n"
 
 
+def without_traps(text):
+    keep = lambda line: "workspace_" not in line and not re.search(r'value="(xflock4|xkill|orca|xfdesktop --menu|xfce4-(session-logout|appfinder|popup-applicationsmenu|display-settings)[^"]*)"/>', line)
+    text = re.sub(r'<property name="[^"]*" type="string" value="xfce4-appfinder[^"]*">.*?</property>\s*', "", text, flags=re.S)
+    return "".join(line for line in text.splitlines(True) if keep(line))
+
+
+def close_traps():
+    for name in HIDDEN:
+        write(f"{PLACES[0]}/{name}.desktop", "[Desktop Entry]\nType=Application\nName=Hidden\nHidden=true\n")
+    for path, own in ((f"/etc/xdg/{SHORTCUTS}", False), (f"{HOME}/.config/{SHORTCUTS}", True)):
+        if (text := read(path)) and text != (clean := without_traps(text)):
+            write(path, clean, own)
+    desktop = "/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml"
+    if (text := read(desktop)) and "windowlist-menu" not in text:
+        write(desktop, text.replace("</channel>", '  <property name="windowlist-menu" type="empty">\n    <property name="show" type="bool" value="false"/>\n  </property>\n</channel>'))
+
+
 def prepare():
+    close_traps()
     style = read(STYLE)
     if style and "dock.css" not in style:
         write(STYLE, re.sub(r"(@import [^;]*;\n)", rf'\1@import url("file://{LOOK}/dock.css");\n', style, count=1))
     for root, own in (("/etc/skel/.config", False), (f"{HOME}/.config", True)):
+        panel = f"/etc/xdg/{PANEL}" if not own else f"{root}/{PANEL}"
         if own and read(DONE) == LAYOUT:
+            if text := read(panel):
+                write(panel, with_dock(text, clock=False), own)
             continue
         dock, menu = f"{root}/xfce4/panel/docklike-3.rc", f"{root}/xfce4/panel/whiskermenu-2.rc"
-        write(dock, without_pins(with_values(read(dock) or read("/etc/skel/.config/xfce4/panel/docklike-3.rc") or "[user]\n", DOCK)), own)
+        text = read(dock) or read("/etc/skel/.config/xfce4/panel/docklike-3.rc") or "[user]\n"
+        write(dock, with_pin(without_pins(with_values(text, {**DOCK, "iconSize": SIZES[chosen()["size"]][1]})), "xfce4-screenshooter"), own)
         if os.path.exists(menu):
             write(menu, with_values(read(menu), {name: value for name, (_, value) in MENU.items()}), own)
-        panel = f"/etc/xdg/{PANEL}" if not own else f"{root}/{PANEL}"
         if text := read(panel):
             write(panel, with_dock(text), own)
     if not os.path.exists(folders := f"{HOME}/.config/user-dirs.dirs"):
         write(folders, FOLDERS, True)
     if read(DONE) != LAYOUT:
         drop_shortcuts()
+    if not os.path.exists(CHOSEN):
+        write(CHOSEN, "side=bottom\nsize=medium\n", True)
     write(DONE, LAYOUT, True)
 
 

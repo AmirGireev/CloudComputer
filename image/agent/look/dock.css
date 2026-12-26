@@ -1,10 +1,14 @@
-/* Makes the dock show what is open, what is under the pointer and what was just clicked. */
+/* Makes the dock and the clock dark and shows what is open, what is under the pointer and what was just clicked. */
+#XfcePanelWindow.background, #XfcePanelWindowWrapper.background { background: #241b2f; color: #f4eef7; }
 #XfcePanelWindowWrapper box { padding: 8px 0; }
+#XfcePanelWindowWrapper box.vertical { padding: 0 8px; }
 #XfcePanelWindowWrapper button { margin: 0 2px; padding: 0; background: none; border-radius: 12px; transition: background-color 1s ease-out; }
-#XfcePanelWindowWrapper .open_group { background-color: rgba(255, 255, 255, .55); }
-#XfcePanelWindowWrapper button:hover, #XfcePanelWindowWrapper .hover_group { background-color: rgba(255, 255, 255, .8); transition: background-color .1s; }
-#XfcePanelWindowWrapper .active_group { background-color: #fff; }
+#XfcePanelWindowWrapper box.vertical button { margin: 2px 0; }
+#XfcePanelWindowWrapper .open_group { background-color: rgba(255, 255, 255, .16); }
+#XfcePanelWindowWrapper button:hover, #XfcePanelWindowWrapper .hover_group { background-color: rgba(255, 255, 255, .24); transition: background-color .1s; }
+#XfcePanelWindowWrapper .active_group { background-color: rgba(255, 255, 255, .34); }
 #XfcePanelWindowWrapper button:active { background-color: #ee8fae; transition: none; }
-#XfcePanelWindowWrapper label { color: #fff; background: linear-gradient(to right, transparent 1px, #c2456b 1px); border-radius: 6px; font-size: 13px; font-weight: 700; }
+#XfcePanelWindowWrapper button:checked { background: none; }
+#XfcePanelWindowWrapper button label { color: #fff; background: linear-gradient(to right, transparent 1px, #c2456b 1px); border-radius: 6px; font-size: 13px; font-weight: 700; }
 #XfcePanelWindow button { background: none; }
-#XfcePanelWindow button label { padding: 0 14px 0 6px; color: #33203d; }
+#XfcePanelWindow button label { padding: 0 14px 0 8px; color: #f4eef7; }
