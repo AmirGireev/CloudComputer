@@ -1,0 +1,120 @@
+// Shows Cloud-PC in its own window and keeps it running from the symbol next to the clock.
+import { join } from "node:path";
+import { app, BrowserWindow, dialog, Menu, Notification, screen, session, shell, Tray, utilityProcess, type UtilityProcess } from "electron";
+
+type FromHost = { t: "ready"; link: string } | { t: "failed"; text: string } | { t: "status"; running: number; shared: boolean; autostart: boolean } | { t: "done" };
+
+const ALLOWED = ["clipboard-read", "clipboard-sanitized-write", "fullscreen", "keyboardLock", "pointerLock"];
+const root = app.isPackaged ? process.resourcesPath : join(import.meta.dirname, "../..");
+const picture = (name: string) => join(import.meta.dirname, name);
+
+let host: UtilityProcess | null = null;
+let win: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let link = "", running = 0, shared = false, quitting = false, told = false;
+
+app.setName("Cloud-PC");
+app.setPath("userData", process.env.CLOUDPC_APP_DATA ?? join(app.getPath("appData"), "Cloud-PC"));
+app.setAppUserModelId("io.github.amirgireev.cloudpc");
+Menu.setApplicationMenu(null);
+
+function startHost() {
+  const data = process.env.CLOUDPC_DATA ?? (app.isPackaged ? join(app.getPath("userData"), "data") : join(root, "data"));
+  host = utilityProcess.fork(join(import.meta.dirname, "host.js"), [], { env: { ...process.env, CLOUDPC_ROOT: root, CLOUDPC_DATA: data }, serviceName: "Cloud-PC host" });
+  host.on("message", (message: FromHost) => {
+    if (message.t === "ready") {
+      link = message.link;
+      if (!process.argv.includes("--hidden")) openWindow();
+    } else if (message.t === "status") {
+      ({ running, shared } = message);
+      if (app.isPackaged && app.getLoginItemSettings({ args: ["--hidden"] }).openAtLogin !== message.autostart) app.setLoginItemSettings({ openAtLogin: message.autostart, args: ["--hidden"] });
+      drawTray();
+    } else if (message.t === "failed") fail(message.text);
+    else app.exit();
+  });
+  host.on("exit", () => {
+    if (quitting) app.exit();
+    else fail("Cloud-PC stopped unexpectedly. Start it again.");
+  });
+}
+
+function fail(text: string) {
+  quitting = true;
+  dialog.showErrorBox("Cloud-PC", text);
+  app.exit(1);
+}
+
+function openWindow() {
+  if (win) {
+    if (win.isMinimized()) win.restore();
+    win.show();
+    return win.focus();
+  }
+  if (!link) return;
+  win = new BrowserWindow({ width: 1360, height: 860, minWidth: 420, minHeight: 480, show: false, title: "Cloud-PC", icon: picture("icon.png"), backgroundColor: "#51356f" });
+  const home = new URL(link).origin;
+  win.once("ready-to-show", () => win?.show());
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith(`${home}/second/`)) {
+      const here = screen.getDisplayMatching(win!.getBounds()), other = screen.getAllDisplays().find((display) => display.id !== here.id);
+      const { x, y, width, height } = (other ?? here).workArea, share = other ? 1 : 0.8;
+      const size = { width: Math.round(width * share), height: Math.round(height * share) };
+      return { action: "allow", overrideBrowserWindowOptions: { x: x + width - size.width, y: y + height - size.height, ...size, minWidth: 420, minHeight: 320, title: "Cloud-PC", icon: picture("icon.png"), backgroundColor: "#51356f" } };
+    }
+    if (url.startsWith("https://")) void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (event) => {
+    if (new URL(event.url).origin !== home) event.preventDefault();
+  });
+  win.on("close", (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    if (!running && !shared) return void quit();
+    win?.hide();
+    if (!told) new Notification({ title: "Cloud-PC keeps running", body: "Your PCs stay on. Open or quit Cloud-PC with its symbol next to the clock.", icon: picture("icon.png") }).show();
+    told = true;
+  });
+  win.on("closed", () => (win = null));
+  void win.loadURL(link);
+}
+
+function drawTray() {
+  const state = running ? `${running} ${running === 1 ? "PC is" : "PCs are"} on` : "No PC is on";
+  tray?.setToolTip(`Cloud-PC: ${state}`);
+  tray?.setContextMenu(Menu.buildFromTemplate([
+    { label: "Open Cloud-PC", click: openWindow },
+    { label: state, enabled: false },
+    { type: "separator" },
+    { label: running ? "Turn off all PCs and quit" : "Quit", click: () => void quit() },
+  ]));
+}
+
+async function quit() {
+  if (quitting) return;
+  if (running) {
+    const { response } = await dialog.showMessageBox({
+      type: "question", title: "Cloud-PC", message: `Turn off ${running === 1 ? "the PC" : `${running} PCs`} and quit?`,
+      detail: "Files stay saved. Open windows are closed for everyone who is in there.", buttons: ["Turn off and quit", "Keep running"], defaultId: 1, cancelId: 1,
+    });
+    if (response !== 0) return;
+  }
+  quitting = true;
+  win?.hide();
+  tray?.setToolTip("Cloud-PC is turning off");
+  host?.postMessage("quit");
+  setTimeout(() => app.exit(), 60_000);
+}
+
+if (!app.requestSingleInstanceLock()) app.exit();
+else {
+  app.on("second-instance", openWindow);
+  app.on("window-all-closed", () => {});
+  void app.whenReady().then(() => {
+    session.defaultSession.setPermissionRequestHandler((_, permission, answer) => answer(ALLOWED.includes(permission)));
+    tray = new Tray(picture("tray.png"));
+    tray.on("click", openWindow);
+    drawTray();
+    startHost();
+  });
+}

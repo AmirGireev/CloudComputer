@@ -15,24 +15,76 @@
     "check": "tsc -p tsconfig.json",
     "test": "node --test host/test/*.test.ts",
     "test:live": "node host/test/live.ts",
-    "test:agent": "docker run --rm -v ./image/agent:/opt/cloudpc/agent:ro -v ./image/test:/test:ro --entrypoint python3 cloudpc/pc:dev -m unittest discover -s /test"
+    "test:agent": "docker run --rm -v ./image/agent:/opt/cloudpc/agent:ro -v ./image/test:/test:ro --entrypoint python3 cloudpc/pc:dev -m unittest discover -s /test",
+    "build:app": "npm run build && vite build app",
+    "app": "npm run build:app --silent && electron .",
+    "installer": "npm run build:app --silent && electron-builder --win"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "qrcode-generator": "2.0.4",
     "ws": "^8.23.4"
   },
   "devDependencies": {
-    "@fontsource-variable/atkinson-hyperlegible-next": "^5.3.1",
+    "@fontsource-variable/inter": "^5.3.2",
     "@novnc/novnc": "^1.7.0",
     "@types/node": "^26.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@types/ws": "^8.5.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"
+  },
+  "productName": "Cloud-PC",
+  "author": "Amir Gireev",
+  "main": "app/build/main.js",
+  "build": {
+    "appId": "io.github.amirgireev.cloudpc",
+    "productName": "Cloud-PC",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "app/build/**",
+      "package.json",
+      "!node_modules/**"
+    ],
+    "extraResources": [
+      {
+        "from": "image",
+        "to": "image",
+        "filter": [
+          "**/*",
+          "!test/**",
+          "!**/__pycache__/**"
+        ]
+      },
+      {
+        "from": "web/dist",
+        "to": "web/dist"
+      }
+    ],
+    "electronLanguages": [
+      "en-US",
+      "de"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "app/pictures/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Cloud-PC-Setup.${ext}",
+      "runAfterFinish": true
+    }
   }
 }

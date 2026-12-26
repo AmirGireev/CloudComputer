@@ -1,5 +1,7 @@
 node_modules/
 web/dist/
+app/build/
+release/
 data/
 *.log
 .DS_Store

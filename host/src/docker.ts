@@ -1,11 +1,24 @@
 // Runs Docker commands without a shell and reports their errors in plain text.
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 export class DockerError extends Error {}
 
-export const start = (args: string[]) => spawn("docker", args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+const FOLDERS = [[process.env.ProgramFiles, "Docker/Docker"], [process.env.LOCALAPPDATA, "Programs/DockerDesktop"]].flatMap(([base, name]) => (base ? [join(base, name!)] : []));
+
+export const dockerFolder = () => (process.platform === "win32" ? FOLDERS.find((folder) => existsSync(join(folder, "Docker Desktop.exe"))) : undefined);
+
+export function dockerEnv() {
+  const folder = dockerFolder();
+  if (!folder) return process.env;
+  const name = Object.keys(process.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+  return { ...process.env, [name]: `${process.env[name] ?? ""}${delimiter}${join(folder, "resources/bin")}` };
+}
+
+export const start = (args: string[]) => spawn("docker", args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: dockerEnv() });
 
 export function finished(child: ReturnType<typeof start>, allowed = [0]) {
   let problem = "";
