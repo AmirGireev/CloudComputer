@@ -135,7 +135,7 @@ function Branch({ pc, go, onRemove, onName, onGive, onRules, onShare }: { onShar
       go(`/pc/${pc.id}`);
     });
   };
-  const words = pc.given && !on ? "Handed over. You can delete it here." : locked ? "Off. Ask the host to turn it on." : { on: here.length ? "" : "On, nobody here", off: "Off", starting: "Starting", busy: pc.note, error: pc.note || "Could not start" }[pc.status];
+  const words = pc.given && !on ? "Handed over. You can delete it here." : locked ? "Off. Ask the host to turn it on." : { on: here.length ? "" : "On, nobody here", off: there ? "" : "Off", starting: "Starting", busy: pc.note, error: pc.note || "Could not start" }[pc.status];
   return (<>
     <li className={pc.parent ? "pc copy-of" : "pc"} data-status={pc.status} style={{ "--maker": maker?.color ?? "var(--line)" } as CSSProperties}>
       <button type="button" className="glass" disabled={locked || !!busy} onClick={open} aria-label={`Open ${pc.name}`}>
@@ -144,7 +144,7 @@ function Branch({ pc, go, onRemove, onName, onGive, onRules, onShare }: { onShar
       <div className="about">
         <h2>{pc.name}</h2>
         {parent && <p className="quiet">Copy of {parent.name}</p>}
-        {here.length ? <p className="faces">{here.map((p) => <Face key={p.id} person={p} />)}<span>{here.map((p) => (p.id === me.id ? "You" : p.name)).join(", ")}</span></p> : <p className="quiet">{words}</p>}
+        {here.length ? <p className="faces">{here.map((p) => <Face key={p.id} person={p} />)}<span>{here.map((p) => (p.id === me.id ? "You" : p.name)).join(", ")}</span></p> : words && <p className="quiet">{words}</p>}
         {about && <p className="quiet" role="status">{pc.twin!.busy && <span className="working" />} {about}</p>}
         <div className="acts">
           <button type="button" className={pc.parent ? "" : "main"} disabled={locked || !!busy || (pc.twin?.first && !there)} onClick={open}>{there ? "Join" : busy === "open" ? "Turning on" : on ? "Open" : "Turn on"}</button>

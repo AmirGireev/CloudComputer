@@ -146,21 +146,22 @@ export function Screens({ family, people, me, phone, current, visit, onAdd, onPu
     const active = current.pc === pc.id && current.screen === screen.screen && current.part === part.part;
     const pulled = { pc: pc.id, screen: screen.screen, part: part.part };
     const name = mine ? (several ? `Screen ${index + 1}` : "You") : `${owner?.name ?? "Guest"}${several ? ` ${index + 1}` : ""}`;
-    const start = (e: PointerEvent) => {
+    const start = (e: PointerEvent<HTMLElement>) => {
+      press.current = null;
       if (phone || e.pointerType === "touch" || e.button) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
       press.current = { x: e.clientX, y: e.clientY, moved: false };
     };
     const move = (e: PointerEvent<HTMLElement>) => {
       const from = press.current;
-      if (!from || (!from.moved && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 8)) return;
-      if (!from.moved) e.currentTarget.setPointerCapture(e.pointerId);
+      if (!from || !e.buttons || (!from.moved && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 8)) return;
       from.moved = true;
       setGhost({ x: e.clientX, y: e.clientY, picture });
     };
     const drop = (e: PointerEvent) => {
       const from = press.current;
       setGhost(null);
-      if (!from?.moved) return;
+      if (!from?.moved) return void (press.current = null);
       setTimeout(() => (press.current = null));
       if (outside(e)) onWindow(pulled, e);
       else if (e.clientY < document.querySelector(".shelf")!.getBoundingClientRect().top) onPull(pulled, e.clientX - 220, e.clientY - 20);
