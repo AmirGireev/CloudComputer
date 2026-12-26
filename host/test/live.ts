@@ -6,6 +6,7 @@ import { request as rawRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
+import { Guest as Visitor, inside, step, until, wait } from "./guest.ts";
 
 const part = process.argv[2];
 const together = !part || part === "together", branches = !part || part === "branches", crowd = !part || part === "crowd";
@@ -17,119 +18,10 @@ const { Store } = await import("../src/store.ts");
 const { PACKET } = await import("../../shared/protocol.ts");
 const host = createHost();
 const base = `http://localhost:${port}`;
-const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
-const inside = (pc: string, script: string) => execFileSync("docker", ["exec", "-u", "pc", `cloudpc-${pc}`, "sh", "-c", script], { encoding: "utf8" });
 const times: Record<string, string> = {};
-
-async function step<T>(name: string, work: () => Promise<T>) {
-  const start = performance.now();
-  try {
-    const value = await work();
-    console.log(`ok    ${name} (${((performance.now() - start) / 1000).toFixed(1)} s)`);
-    return value;
-  } catch (problem) {
-    console.log(`FAIL  ${name}\n${(problem as Error).stack}`);
-    process.exitCode = 1;
-    throw problem;
-  }
-}
-
-async function until<T>(what: string, look: () => T | Promise<T>, limit = 25_000) {
-  const end = Date.now() + limit;
-  while (Date.now() < end) {
-    const value = await look();
-    if (value) return value;
-    await wait(60);
-  }
-  throw new Error(`Waited too long for ${what}`);
-}
-
-class Guest {
-  cookie = "";
-  state: any = null;
-  at: any = null;
-  cursors: any[] = [];
-  clip = "";
-  lost = "";
-  shapes = 0;
-  packets: { kind: number; key: boolean; size: number; time: number }[] = [];
-  socket!: WebSocket;
-
-  async request(method: string, path: string, body?: unknown, extra: Record<string, string> = {}) {
-    const raw = typeof body === "string" || body instanceof Uint8Array;
-    const response = await fetch(base + path, {
-      method, redirect: "manual",
-      headers: { cookie: this.cookie, ...(raw ? {} : { "Content-Type": "application/json" }), ...extra },
-      body: (body === undefined ? undefined : raw ? body : JSON.stringify(body)) as BodyInit,
-    });
-    const set = response.headers.get("set-cookie");
-    if (set) this.cookie = set.split(";")[0]!;
-    return response;
-  }
-
-  async api(method: string, path: string, body?: unknown) {
-    const response = await this.request(method, `/api/${path}`, body);
-    const value: any = await response.json();
-    if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${value.error}`);
-    return value;
-  }
-
-  async connect() {
-    this.socket = new WebSocket(`ws://localhost:${port}/live`, { headers: { cookie: this.cookie, origin: base } });
-    this.socket.on("message", (packet: Buffer, binary: boolean) => {
-      if (binary) return void this.packets.push({ kind: packet[0]!, key: packet[1] === 1, size: packet.length, time: performance.now() });
-      const message = JSON.parse(packet.toString());
-      if (message.t === "state") this.state = message;
-      if (message.t === "at") this.at = message;
-      if (message.t === "size") Object.assign(this.at, { width: message.width, height: message.height });
-      if (message.t === "cursors") this.cursors = message.list;
-      if (message.t === "shape") this.shapes++;
-      if (message.t === "clip") this.clip = message.text;
-      if (message.t === "lost") this.lost = message.reason;
-    });
-    await new Promise((done, fail) => this.socket.once("open", done).once("error", fail));
-  }
-
-  send(message: object) {
-    this.socket.send(JSON.stringify(message));
-  }
-
-  async enter(pc: string, width = 1280, height = 800, codec = "h264", second = false) {
-    this.at = null;
-    this.packets = [];
-    this.send({ t: "codec", codec });
-    this.send({ t: "enter", pc, width, height, phone: false, second });
-    return this.arrive();
-  }
-
-  async view(pc: string, screen: number, second = false) {
-    this.at = null;
-    this.packets = [];
-    this.send({ t: "view", pc, screen, second });
-    return this.arrive();
-  }
-
-  async arrive() {
-    await until("the screen", () => this.at);
-    await until("the first picture", () => this.packets.some((p) => p.kind !== PACKET.audio));
-    return this.at.screen as number;
-  }
-
-  click(x: number, y: number) {
-    this.send({ t: "pointer", x, y, buttons: 1 });
-    this.send({ t: "pointer", x, y, buttons: 0 });
-  }
-
-  key(sym: number) {
-    this.send({ t: "key", sym, down: true });
-    this.send({ t: "key", sym, down: false });
-  }
-
-  async type(text: string, pace = 40) {
-    for (const char of text) {
-      this.key(char === "\n" ? 0xff0d : char.charCodeAt(0));
-      await wait(pace);
-    }
+class Guest extends Visitor {
+  constructor() {
+    super(base);
   }
 }
 
@@ -281,35 +173,76 @@ E`);
       assert.ok(sound.length > 20 && sound.some((p) => p.size > 60), `${sound.length} packets`);
       ann.send({ t: "sound", on: false });
     });
-    await step("a second screen: move a window there, type, watch and close it", async () => {
-      const wing = new Guest();
-      wing.cookie = ann.cookie;
-      await wing.connect();
-      await wing.enter(pc, 900, 640, "h264", true);
-      assert.deepEqual([wing.at.width, wing.at.height, wing.at.second], [900, 640, true]);
-      const x = `DISPLAY=:${annScreen}`, place = () => inside(pc, `${x} xwininfo -name wide | awk '/Absolute upper-left X/ {print $4} /Width/ {print $2}'`).trim().split("\n").map(Number) as [number, number];
-      assert.match(inside(pc, `${x} xrandr`), /VNC-1 connected 900x640\+1280\+0/);
+    await step("more screens: move a window there, type, watch and close it", async () => {
+      const wing = new Guest(), third = new Guest(), float = new Guest();
+      for (const guest of [wing, third, float]) {
+        guest.cookie = ann.cookie;
+        await guest.connect();
+      }
+      await wing.enter(pc, 900, 640, "h264", "new");
+      await third.enter(pc, 800, 600, "h264", "new");
+      assert.deepEqual([wing.at.width, wing.at.height, wing.at.part, third.at.part], [900, 640, 1, 2]);
+      const x = `DISPLAY=:${annScreen}`, place = () => Number(inside(pc, `${x} xwininfo -name wide | awk '/Absolute upper-left X/ {print $4}'`));
+      assert.match(inside(pc, `${x} xrandr`), /VNC-1 connected 900x640\+1280\+0[^]*VNC-2 connected 800x600\+2180\+0/);
       windowAt(pc, annScreen, "wide", 200, "wide.txt");
       await until("the window", () => inside(pc, "pgrep -xc cat || true").trim() === "1");
       await wait(900);
       ann.send({ t: "pointer", x: 400, y: 72, buttons: 0 });
       ann.send({ t: "pointer", x: 400, y: 72, buttons: 1 });
       for (let i = 1; i <= 8; i++, await wait(40)) ann.send({ t: "pointer", x: 400 + 100 * i, y: 80, buttons: 1 });
-      for (let i = 1; i <= 8; i++, await wait(40)) ann.send({ t: "pointer", x: 60 * i, y: 90, buttons: 1, second: true });
-      ann.send({ t: "pointer", x: 480, y: 90, buttons: 0, second: true });
-      await until("the window on the second screen", () => place()[0] >= 1280, 4000);
+      for (let i = 1; i <= 8; i++, await wait(40)) ann.send({ t: "pointer", x: 60 * i, y: 90, buttons: 1, part: 2 });
+      ann.send({ t: "pointer", x: 400, y: 90, buttons: 0, part: 2 });
+      await until("the window on the third screen", () => place() >= 2180, 4000);
       await wait(300);
-      wing.click(500, 250);
+      third.click(400, 250);
       await wait(150);
-      await wing.type("over here\n");
+      await third.type("over here\n");
       await until("the text", () => inside(pc, "cat ~/wide.txt") === "over here\n", 4000);
-      await ben.view(pc, annScreen, true);
-      assert.deepEqual([ben.at.width, ben.at.second], [900, true]);
-      wing.socket.close();
-      await until("the closed second screen", () => ben.lost, 8000);
+      await ben.view(pc, annScreen, 2);
+      float.send({ t: "codec", codec: "h264" });
+      float.send({ t: "view", pc, screen: annScreen, part: 2, side: true });
+      await float.arrive();
+      float.send({ t: "size", width: 400, height: 300 });
+      await wait(500);
+      assert.deepEqual([ben.at.width, ben.at.part, float.at.width], [800, 2, 800]);
+      await until("a preview of every screen", () => [0, 1, 2].every((part) => ann.thumbs.has(`${annScreen}/${part}`)), 9000);
+      assert.equal((await ben.request("DELETE", `/api/pcs/${pc}/screens/${annScreen}/1`)).status, 409);
+      await ann.api("DELETE", `pcs/${pc}/screens/${annScreen}/1`);
+      await until("the owner to land on another screen", () => wing.at.part === 0, 4000);
+      await wait(900);
+      assert.ok(place() >= 1280 && place() < 2080, String(place()));
+      assert.equal(ben.lost, "");
+      await ann.api("DELETE", `pcs/${pc}/screens/${annScreen}/2`);
+      await until("the closed screen", () => ben.lost && float.lost, 4000);
       ben.lost = "";
-      await until("the window back on the first screen", () => place()[0] + place()[1] <= 1280, 4000);
+      await until("the window back on the first screen", () => place() < 1280, 4000);
       inside(pc, "pkill -x cat; true");
+      for (const guest of [wing, third, float]) guest.socket.close();
+    });
+    await step("the limit of screens counts and four stay smooth", async () => {
+      const wings = [new Guest(), new Guest(), new Guest()];
+      for (const guest of wings) {
+        guest.cookie = ann.cookie;
+        await guest.connect();
+      }
+      await ann.api("PATCH", `pcs/${pc}/rules`, { screens: 2 });
+      await wings[0]!.enter(pc, 1280, 800, "h264", "new");
+      wings[1]!.send({ t: "enter", pc, width: 1280, height: 800, phone: false, part: "new" });
+      assert.match(await until("the answer", () => wings[1]!.lost), /2 screens/);
+      await ann.api("PATCH", `pcs/${pc}/rules`, { screens: 4 });
+      for (const guest of wings.slice(1)) await guest.enter(pc, 1280, 800, "h264", "new");
+      await ann.enter(pc);
+      for (let i = 0; i < 4; i++) inside(pc, `DISPLAY=:${annScreen} nohup xfce4-terminal --disable-server --geometry=90x30+${1280 * i + 60}+60 -x sh -c 'i=0; while :; do i=$((i+1)); echo line $i; sleep 0.03; done' >/dev/null 2>&1 &`);
+      await wait(4000);
+      const all = [ann, ...wings];
+      for (const guest of all) guest.packets = [];
+      await wait(5000);
+      const rates = all.map((guest) => guest.packets.length / 5);
+      times.fourScreens = `${Math.min(...rates).toFixed(0)} to ${Math.max(...rates).toFixed(0)} frames/s each, ${execFileSync("docker", ["stats", "--no-stream", "--format", "{{.MemUsage}}, {{.CPUPerc}} CPU", `cloudpc-${pc}`], { encoding: "utf8" }).trim()}`;
+      inside(pc, "pkill -x xfce4-terminal; true");
+      assert.ok(Math.min(...rates) > 15, times.fourScreens);
+      for (const part of [3, 2, 1]) await ann.api("DELETE", `pcs/${pc}/screens/${annScreen}/${part}`);
+      for (const guest of wings) guest.socket.close();
     });
   }
   if (branches) {
@@ -336,12 +269,14 @@ E`);
       assert.deepEqual(failed, []);
       assert.match(inside(branch, "ls /usr/games/sl"), /sl/);
     });
-    inside(branch, "sed -i 's/^3$/branch/' ~/both.txt; echo branch > ~/clash.txt; echo branch > ~/only.txt; rm ~/gone.txt; mkdir ~/new; echo hi > ~/new/a.txt");
+    inside(branch, "sed -i 's/^3$/branch/' ~/both.txt; echo branch > ~/clash.txt; echo branch > ~/only.txt; rm ~/gone.txt; mkdir ~/new; echo hi > ~/new/a.txt; mkdir -p ~/.config/tool/logs; echo b > ~/.config/tool/config.toml; echo b > ~/.config/tool/logs/a.log");
+    inside(pc, "mkdir -p ~/.config/tool; echo a > ~/.config/tool/config.toml");
     inside(pc, "sed -i 's/^28$/main/' ~/both.txt; echo main > ~/clash.txt");
     const plan = await step("compare branch and main", async () => ben.api("GET", `pcs/${branch}/merge`));
     await step("merge with a chosen conflict", async () => {
       const seen = Object.fromEntries(plan.files.map((f: any) => [f.path.replace("/home/pc/", ""), f.action]));
       for (const [path, action] of Object.entries({ "both.txt": "merge", "clash.txt": "conflict", "only.txt": "change", "gone.txt": "delete", "new/a.txt": "add" })) assert.equal(seen[path], action, JSON.stringify(seen));
+      assert.equal(Object.keys(seen).length, 5, JSON.stringify(seen));
       assert.deepEqual(plan.programs, ["sl"]);
       const done = await ben.api("POST", `pcs/${branch}/merge`, { id: plan.id, choices: { "/home/pc/clash.txt": "both" } });
       assert.deepEqual(done.failed, []);
@@ -373,7 +308,7 @@ E`);
       return id;
     });
     await step("settings reach running PCs", async () => {
-      await ann.api("PATCH", "settings", { cpus: 2, memoryGb: 3 });
+      await ann.api("PATCH", `pcs/${pc}/rules`, { cpus: 2, memoryGb: 3 });
       const limits = () => execFileSync("docker", ["inspect", `cloudpc-${pc}`, "--format", "{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}"], { encoding: "utf8" }).trim();
       await until("the new limits", () => limits() === `${2e9} ${3 * 2 ** 30}`, 8000).catch(() => assert.fail(limits()));
     });
@@ -383,10 +318,10 @@ E`);
       ben.lost = "";
       ben.send({ t: "enter", pc, width: 1000, height: 700, phone: false });
       assert.match(await until("the answer", () => ben.lost), /Ask the host/);
-      await ann.api("PATCH", `people/${ann.state.people.find((p: any) => p.name === "Ben").id}`, { mayStart: true });
+      await ann.api("PATCH", `pcs/${pc}/rules`, { starts: [ann.state.people.find((p: any) => p.name === "Ben").id] });
       ann.socket.close();
       await ben.enter(pc, 1000, 700);
-      assert.equal(ben.state.pcs.find((p: any) => p.id === pc).mayStop, true);
+      assert.equal(ben.state.pcs.find((p: any) => p.id === pc).may.stop, true);
       await ann.connect();
       await ann.enter(pc);
       assert.equal((await ben.request("POST", `/api/pcs/${pc}/off`, {})).status, 403);
