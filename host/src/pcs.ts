@@ -4,7 +4,8 @@ import { appendFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import type { MergeChoice, MergePlan, MergeResult, PcStatus } from "../../shared/protocol.ts";
+import { freeName } from "../../shared/names.ts";
+import type { FileList, MergeChoice, MergePlan, MergeResult, PcStatus } from "../../shared/protocol.ts";
 import { Agent } from "./agent.ts";
 import { config } from "./config.ts";
 import { docker, DockerError, finished, pipeBetween, pipeInto, pipeOut, start } from "./docker.ts";
@@ -503,6 +504,15 @@ export class Pcs {
     await this.on(id);
     const script = 'set -e; full=$(realpath -m -- "/home/pc/$1"); case "$full" in /home/pc/*) ;; *) exit 3;; esac; mkdir -p -- "$(dirname -- "$full")"; cat > "$full.part"; if [ -n "$2" ] && [ "$(stat -c %s -- "$full.part")" != "$2" ]; then rm -- "$full.part"; exit 4; fi; mv -- "$full.part" "$full"';
     await pipeInto(["exec", "-i", "-u", "pc", container(id), "sh", "-c", script, "sh", path, size], source);
+  }
+
+  async bring(from: string, to: string, path: string) {
+    const agent = await this.on(to), name = path.split("/").pop()!, folder = path.split("/").slice(0, -1).join("/");
+    const there = new Set((await agent.call<FileList>({ op: "list", path: "Desktop" })).items.map((item) => item.name));
+    const goal = there.has(name) ? freeName(name, there) : name;
+    await pipeBetween(["exec", "-u", "pc", `cloudpc-${from}`, "tar", "-C", `/home/pc/${folder}`, "-c", "--", name], "",
+      ["exec", "-i", "-u", "pc", `cloudpc-${to}`, "sh", "-c", 'd=$(mktemp -d /home/pc/.bring-XXXXXX) && tar -x -C "$d" && mv -T -- "$d/$1" "/home/pc/Desktop/$2"; r=$?; rm -rf "$d"; exit $r', "bring", name, goal]);
+    return goal;
   }
 
   async download(id: string, path: string, target: Writable) {

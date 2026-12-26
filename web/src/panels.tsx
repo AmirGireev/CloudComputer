@@ -4,6 +4,7 @@ import qrcode from "qrcode-generator";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FileList, Pc, Sharing } from "../../shared/protocol.ts";
 import { api, errorText } from "./api.ts";
+import { fileLink } from "./carry.ts";
 import { live, useLive } from "./live.ts";
 import { Face, Panel, sizeText, useTask } from "./parts.tsx";
 import { picked, useUploads } from "./uploads.tsx";
@@ -163,7 +164,11 @@ export function Files({ pc, onClose }: { pc: Pc; onClose: () => void }) {
     files.value = "";
     if (items.length) void start(path, items).then(load);
   };
-  const link = (name: string, folder: boolean) => `/api/pcs/${pc.id}/file?path=${encodeURIComponent(inside(name))}${folder ? "&folder=1" : ""}`;
+  const link = (name: string, folder: boolean) => fileLink(pc.id, inside(name), folder);
+  const drag = (e: React.DragEvent, name: string, folder: boolean) => {
+    e.dataTransfer.effectAllowed = "copy";
+    e.dataTransfer.setData("DownloadURL", `application/octet-stream:${name}${folder ? ".tar.gz" : ""}:${location.origin}${link(name, folder)}`);
+  };
 
   return (
     <Panel title={`Files on ${pc.name}`} onClose={onClose}>
@@ -180,17 +185,18 @@ export function Files({ pc, onClose }: { pc: Pc; onClose: () => void }) {
       {list && !list.items.length && <p className="quiet">This folder is empty.</p>}
       <ul className="rows files">
         {list?.items.map((item) => (
-          <li key={item.name}>
+          <li key={item.name} draggable onDragStart={(e) => drag(e, item.name, item.folder)}>
             {item.folder
               ? <button type="button" className="name" onClick={() => setPath(inside(item.name))}><Folder />{item.name}</button>
               : <span className="name"><FileIcon />{item.name}<small>{sizeText(item.size)}</small></span>}
-            <a className="button icon" href={link(item.name, item.folder)} download aria-label={`Download ${item.name}`}><Download /></a>
+            <a className="button icon" href={link(item.name, item.folder)} download aria-label={`Download ${item.name}`} draggable={false}><Download /></a>
           </li>
         ))}
       </ul>
       <footer>
         <a className="button" href={`/api/pcs/${pc.id}/save`} download><Save />Save the whole PC as a file</a>
       </footer>
+      <p className="quiet">You can also drag files from here, or straight from the desktop of the PC, out to your own computer.</p>
       <p className="quiet">The saved file holds all files and the list of programs. Open it with Cloud-PC on another computer to continue there. Browser logins are left out.</p>
       {dialog}
     </Panel>

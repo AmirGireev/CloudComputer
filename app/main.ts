@@ -1,6 +1,8 @@
 // Shows Cloud-PC in its own window and keeps it running from the symbol next to the clock.
-import { join } from "node:path";
+import { existsSync, readdirSync } from "node:fs";
+import { basename, join } from "node:path";
 import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, Notification, screen, session, shell, Tray, utilityProcess, type DesktopCapturerSource, type UtilityProcess } from "electron";
+import { freeName } from "../shared/names.ts";
 import { aim, steer } from "./steer.ts";
 
 type FromHost = { t: "ready"; link: string } | { t: "failed"; text: string } | { t: "status"; running: number; shared: boolean; autostart: boolean } | { t: "done" };
@@ -108,9 +110,28 @@ function answerPage() {
   session.defaultSession.setDisplayMediaRequestHandler((request, answer) => {
     const source = chosen;
     chosen = null;
-    if (!source || !request.frame || !own(request.frame.url)) return answer({});
+    if (!source || !request.frame || !own(request.frame.url)) {
+      try {
+        answer({});
+      } catch {}
+      return;
+    }
     aim(source.id.startsWith("screen") ? { display: source.display_id } : { window: Number(source.id.split(":")[1]) });
     answer({ video: source });
+  });
+}
+
+function saveDownloads() {
+  session.defaultSession.on("will-download", (_event, item) => {
+    const name = item.getFilename(), folder = app.getPath("downloads");
+    if (name.endsWith(".cloudpc")) return;
+    const path = join(folder, existsSync(join(folder, name)) ? freeName(name, new Set(readdirSync(folder))) : name);
+    item.setSavePath(path);
+    item.once("done", (_done, state) => {
+      const note = new Notification({ title: state === "completed" ? basename(path) : `${name} was not saved`, body: state === "completed" ? "Saved in your Downloads folder. Click to show it." : "The download stopped. Try it again.", icon: picture("icon.png") });
+      if (state === "completed") note.on("click", () => shell.showItemInFolder(path));
+      note.show();
+    });
   });
 }
 
@@ -149,6 +170,7 @@ else {
   void app.whenReady().then(() => {
     session.defaultSession.setPermissionRequestHandler((_, permission, answer) => answer(ALLOWED.includes(permission)));
     answerPage();
+    saveDownloads();
     tray = new Tray(picture("tray.png"));
     tray.on("click", openWindow);
     drawTray();

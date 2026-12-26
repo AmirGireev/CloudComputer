@@ -43,7 +43,7 @@ function framesOf(track: MediaStreamTrack): FrameReader {
 }
 
 class Share {
-  active: { pc: string; title: string; steer: boolean } | null = null;
+  active: { pc: string; title: string; whole: boolean; steer: boolean } | null = null;
   private line: Line | null = null;
   private track: MediaStreamTrack | null = null;
   private encoder: VideoEncoder | null = null;
@@ -63,7 +63,8 @@ class Share {
     const first = await frames.read();
     if (!first.value) return;
     this.track = track;
-    this.active = { pc, title: source ? source.name : track.getSettings().displaySurface === "monitor" ? "Whole screen" : "One window", steer: !!source };
+    const whole = source ? source.whole : track.getSettings().displaySurface === "monitor";
+    this.active = { pc, title: source?.name ?? (whole ? "Whole screen" : "One window"), whole, steer: !!source };
     track.addEventListener("ended", () => this.track === track && this.stop());
     const line = new Line();
     this.line = line;

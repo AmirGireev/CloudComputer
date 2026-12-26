@@ -13,7 +13,9 @@ from Xlib.ext import shape as outline, xfixes
 from Xlib.protocol import event as xevent
 
 import card
+import carry
 import docks
+import files
 import looks
 import wire
 from arbiter import Arbiter
@@ -57,6 +59,7 @@ class Screen:
         self.processes, self.streams, self.audio = [], {}, None
         self.rfb, self.arbiter = RfbInput(), Arbiter(self)
         self.inputs, self.tasks = asyncio.Queue(), []
+        self.carrying = False
         self.shape, self.windows, self.clip, self.rounded, self.hands = None, set(), None, {}, {}
         self.loop = asyncio.get_running_loop()
 
@@ -110,6 +113,8 @@ class Screen:
         self.hand = await asyncio.to_thread(looks.hand, self.display)
         self.clipboard = self.watch.intern_atom("CLIPBOARD")
         self.watch.xfixes_select_selection_input(self.root, self.clipboard, xfixes.XFixesSetSelectionOwnerNotifyMask)
+        self.drag = self.watch.intern_atom("XdndSelection")
+        self.watch.xfixes_select_selection_input(self.root, self.drag, xfixes.XFixesSetSelectionOwnerNotifyMask)
         self.watch.flush()
         self.loop.add_reader(self.watch.fileno(), self._events)
         self.tasks.append(asyncio.create_task(self._work()))
@@ -186,7 +191,21 @@ class Screen:
             except Exception as problem:
                 print("input failed:", repr(problem), flush=True)
 
+    async def dragged(self):
+        return await asyncio.to_thread(carry.dragged, self.display) if self.carrying else []
+
+    async def open(self, paths):
+        with open(f"{RUN}/{self.number}/bus") as source:
+            bus = source.read().strip()
+        for path in paths[:10]:
+            await asyncio.create_subprocess_exec(
+                "exo-open", files.inside_home(path), env={**self.env(), "DBUS_SESSION_BUS_ADDRESS": bus}, cwd=HOME, user=UID, group=UID, start_new_session=True,
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            )
+
     async def pointer(self, x, y, buttons):
+        if not buttons:
+            self.carrying = False
         self.rfb.pointer(x, y, buttons)
 
     async def key(self, sym, down):
@@ -402,7 +421,10 @@ class Screen:
             if kind == "DisplayCursorNotify":
                 shape = True
             elif kind == "SetSelectionOwnerNotify":
-                clip = True
+                if e.selection == self.drag:
+                    self.carrying = True
+                else:
+                    clip = True
             elif e.type == X.ConfigureNotify and e.window.id in self.rounded:
                 moved.add(e.window.id)
             elif e.type == X.PropertyNotify and self.watch.get_atom_name(e.atom) == "_NET_CLIENT_LIST":

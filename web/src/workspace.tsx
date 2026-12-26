@@ -136,7 +136,7 @@ function Inside({ id, go }: { id: string; go: (path: string) => void }) {
 
   return (
     <div className="workspace" style={{ "--owner": owner?.color ?? me.color } as CSSProperties} data-phone={phone} data-typing={typing} data-folded={folded && !phone}>
-      <div className="frame">
+      <div className="frame" data-spot={at ? JSON.stringify({ pc: pc.id, screen: at.screen }) : undefined}>
         <div className="tab">
           <div className="side">
             <button type="button" className="icon" aria-label="All PCs" title="All PCs" onClick={() => go("/")}><ArrowLeft /></button>

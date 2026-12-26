@@ -105,7 +105,7 @@ export function FloatWindow({ float, level, onChange, onRaise, onBig, onWindow, 
   const name = owner?.id === state?.me ? "You" : owner?.name ?? "Someone";
 
   return (
-    <section className="float" aria-label={`${name} on ${pc?.name}`} style={{ "--owner": owner?.color ?? "var(--line)", left: float.x, top: float.y, width: float.width, zIndex: 3 + level } as CSSProperties} onPointerDownCapture={() => onRaise(float.key)}>
+    <section className="float" data-spot={JSON.stringify({ pc: float.pc, screen: float.screen })} aria-label={`${name} on ${pc?.name}`} style={{ "--owner": owner?.color ?? "var(--line)", left: float.x, top: float.y, width: float.width, zIndex: 3 + level } as CSSProperties} onPointerDownCapture={() => onRaise(float.key)}>
       <header onPointerDown={start} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}>
         <strong>{name}</strong><span>{pc?.name}{part?.watchOnly && owner?.id !== state?.me ? ", watching only" : ""}</span>
         <button type="button" className="icon" title="Show it large" aria-label="Show it large" onClick={() => onBig(float)}><Maximize2 /></button>
@@ -212,7 +212,7 @@ export function Screens({ family, people, me, phone, current, visit, onAdd, onOw
       text: screen.own ? "Nobody can see or control it any more." : several ? "Open windows move to the other screen. Nothing gets lost." : "All programs on it are closed. Anything that is not saved is lost.",
     });
     return (
-      <div key={`${screen.screen}/${part.part}`} className="mini" style={{ "--owner": colorOf(screen) } as CSSProperties} data-active={active}>
+      <div key={`${screen.screen}/${part.part}`} className="mini" data-spot={JSON.stringify({ pc: pc.id, screen: screen.screen })} style={{ "--owner": colorOf(screen) } as CSSProperties} data-active={active}>
         <button type="button" aria-current={active} aria-label={`${mine ? "Your screen" : `${owner?.name ?? "Someone"}'s screen`}${several ? ` ${index + 1}` : ""} on ${pc.name}`}
           onPointerDown={start} onPointerMove={move} onPointerUp={drop} onPointerCancel={() => (setGhost(null), (press.current = null))}
           onClick={() => !press.current?.moved && (setFan(null), screen.person === `pc-${me.id}` ? onOwnPc() : visit({ pc: pc.id, screen: mine ? null : screen.screen, part: part.part }))}>
@@ -236,7 +236,7 @@ export function Screens({ family, people, me, phone, current, visit, onAdd, onOw
       setFan({ key, left, bottom: innerHeight - top });
     };
     return (
-      <div key={key} className="mini pile" style={{ "--owner": colorOf(top.screen) } as CSSProperties} data-active={active} data-open={fan?.key === key}
+      <div key={key} className="mini pile" data-spot={JSON.stringify({ pc: pc.id, screen: top.screen.screen })} style={{ "--owner": colorOf(top.screen) } as CSSProperties} data-active={active} data-open={fan?.key === key}
         onPointerEnter={(e) => {
           const box = e.currentTarget;
           if (e.pointerType === "mouse") later(() => place(box), fan ? 0 : 140);
@@ -259,6 +259,7 @@ export function Screens({ family, people, me, phone, current, visit, onAdd, onOw
     const all = groups(pc), here = pc.id === current.pc, mine = pc.screens.find((s) => s.person === me.id);
     const full = (mine?.parts.length ?? 0) >= pc.rules.screens;
     const one = ({ screen, key, shown }: (typeof all)[number]) => (phone || shown.length < 2 ? shown.map((s) => card(pc, s)) : pile(pc, key, shown, nameOf(screen)));
+    const first = here && !mine && pc.status === "on";
     return (
       <section key={pc.id} className="lane" data-main={!pc.parent} data-here={here}>
         <h3>{pc.name}</h3>
@@ -266,10 +267,11 @@ export function Screens({ family, people, me, phone, current, visit, onAdd, onOw
           {!phone && !here && all.length > 1 ? pile(pc, pc.id, all.flatMap((group) => group.shown), "All screens") : (<>
             {all.filter((group) => group.screen === mine).map(one)}
             {here && mine && !phone && <button type="button" className="enter" disabled={full} title={full ? `Everyone can have ${pc.rules.screens} ${pc.rules.screens === 1 ? "screen" : "screens"} on this PC` : undefined} onClick={onAdd}><Plus />Add screen</button>}
+            {first && <button type="button" className="enter" onClick={() => visit({ pc: pc.id, screen: null })}><Plus />Add my screen</button>}
             {here && !phone && !pc.screens.some((s) => s.person === `pc-${me.id}`) && <button type="button" className="enter" title="Show your own computer as one more screen" onClick={onOwnPc}><MonitorUp />My own PC</button>}
             {all.filter((group) => group.screen !== mine).map(one)}
           </>)}
-          {!mine && <button type="button" className="enter" disabled={!pc.may.start && pc.status !== "on" && pc.status !== "starting"} onClick={() => visit({ pc: pc.id, screen: null })}>{pc.status === "on" ? "Work here" : pc.status === "starting" ? "Starting" : pc.may.start ? "Turn on" : "Off"}</button>}
+          {!mine && !first && <button type="button" className="enter" disabled={!pc.may.start && pc.status !== "on" && pc.status !== "starting"} onClick={() => visit({ pc: pc.id, screen: null })}>{pc.status === "on" ? "Work here" : pc.status === "starting" ? "Starting" : pc.may.start ? "Turn on" : "Off"}</button>}
         </div>
       </section>
     );

@@ -8,7 +8,9 @@ import sys
 
 import card
 import explain
+import extras
 import files
+import found
 import history
 import looks
 import media
@@ -81,6 +83,10 @@ class Agent:
             known = await work(card.use, m["programs"], m["picture"])
             media.pace.card = card.state["picture"]
             return known
+        if op == "dragged":
+            return await screen.dragged()
+        if op == "open":
+            return await screen.open(m["paths"])
         if op == "list":
             return await work(files.listing, m["path"])
         if op == "install":
@@ -180,6 +186,16 @@ class Agent:
                     print("could not save this moment:", problem, file=sys.stderr, flush=True)
             await asyncio.sleep(SAVE_EVERY)
 
+    async def keep_looking(self):
+        known = {}
+        while True:
+            if self.screens:
+                try:
+                    known = await asyncio.to_thread(found.refresh, known)
+                except OSError as problem:
+                    print("could not list the files:", problem, file=sys.stderr, flush=True)
+            await asyncio.sleep(6 if self.screens else 1)
+
     async def open_screen(self, m):
         async with self.lock:
             for screen in self.screens.values():
@@ -214,6 +230,7 @@ async def main():
     shutil.rmtree(RUN, ignore_errors=True)
     os.makedirs(RUN)
     os.chown(RUN, UID, UID)
+    os.makedirs(found.FOUND)
     for leftover in os.listdir("/tmp"):
         if leftover.startswith(".X") or leftover.startswith("dbus-") or leftover.endswith(".log"):
             path = os.path.join("/tmp", leftover)
@@ -225,6 +242,7 @@ async def main():
     files.remember_packages(NAME)
     try:
         looks.prepare()
+        extras.renew()
     except Exception as problem:
         print("the look stays as it was:", problem, file=sys.stderr, flush=True)
     pulse = await asyncio.create_subprocess_exec(
@@ -234,13 +252,14 @@ async def main():
     agent = Agent()
     server = await asyncio.start_server(agent.connected, "0.0.0.0", 7000, limit=2**20)
     print("ready", flush=True)
-    saving = asyncio.create_task(agent.keep_saving())
+    saving, looking = asyncio.create_task(agent.keep_saving()), asyncio.create_task(agent.keep_looking())
     stop = asyncio.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
     await stop.wait()
     server.close()
     saving.cancel()
+    looking.cancel()
     pulse.terminate()
     await asyncio.gather(*(s.stop() for s in agent.screens.values()), return_exceptions=True)
 

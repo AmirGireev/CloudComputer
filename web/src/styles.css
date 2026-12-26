@@ -90,6 +90,7 @@ progress { width: 100%; height: .6rem; accent-color: var(--action); }
 .switch { display: flex; align-items: center; gap: .6rem; cursor: pointer; }
 .stage { position: relative; display: grid; place-items: center; min-height: 0; overflow: hidden; outline: none; }
 .stage:focus-visible { outline: none; }
+.picture[data-own="true"] { align-self: start; }
 .picture { position: relative; transform-origin: center; }
 .picture canvas { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .pointer { position: absolute; left: 0; top: 0; pointer-events: none; transition: transform 45ms linear; filter: drop-shadow(0 1px 1px rgb(0 0 0 / .4)); }
@@ -308,3 +309,6 @@ summary { cursor: pointer; font-weight: 600; }
 .sources button { display: grid; gap: .4rem; padding: .5rem; min-width: 0; }
 .sources img { width: 100%; aspect-ratio: 16 / 10; object-fit: contain; border-radius: 5px; background: var(--wall); }
 .sources span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9rem; }
+.carried { position: fixed; z-index: 20; display: flex; align-items: center; gap: .5rem; max-width: 22rem; padding: .5rem .8rem; border-radius: 8px; background: #2f1f36; color: #fff; font-size: .9rem; font-weight: 600; pointer-events: none; translate: -50% 1.2rem; }
+.carried[data-low="true"] { translate: -50% calc(-100% - 1rem); }
+.carried svg { flex: none; width: 1.1rem; }

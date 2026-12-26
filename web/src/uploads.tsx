@@ -1,5 +1,6 @@
 // Sends files and whole folders to a PC and asks before anything is replaced.
 import { useCallback, useState, type ReactNode } from "react";
+import { freeName } from "../../shared/names.ts";
 import type { FileList } from "../../shared/protocol.ts";
 import { api, errorText, upload } from "./api.ts";
 import { live } from "./live.ts";
@@ -35,12 +36,6 @@ export async function dropped(data: DataTransfer): Promise<Item[]> {
   };
   for (const entry of entries) await walk(entry);
   return items;
-}
-
-export function freeName(name: string, taken: Set<string>) {
-  const dot = name.lastIndexOf(".");
-  const [stem, end] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
-  for (let number = 2; ; number++) if (!taken.has(`${stem} (${number})${end}`)) return `${stem} (${number})${end}`;
 }
 
 export function useUploads(pc: string) {

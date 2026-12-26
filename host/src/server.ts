@@ -341,6 +341,17 @@ export function createHost(store = new Store(config.data), canAutostart = false)
       await rooms.closeScreen(id, Number(extra), person, parts[4] === undefined ? undefined : Number(parts[4]));
       return reply(response, 200, {});
     }
+    if (action === "dragged" && method === "GET") return reply(response, 200, await rooms.dragged(id, Number(url.searchParams.get("screen")), person));
+    if (action === "dragged" && method === "POST") {
+      const { to, paths } = await bodyOf(request), goal = requirePc(person, String(to));
+      if (!Array.isArray(paths) || !paths.length || paths.length > 50 || !paths.every((path) => typeof path === "string" && /^[^/\0]/.test(path) && !path.split("/").includes(".."))) throw new Refused(400, "Choose a file first.");
+      if (goal.id === id) await rooms.openOn(id, person, paths);
+      else {
+        requireStart(person, goal);
+        for (const path of paths) await pcs.bring(id, goal.id, path);
+      }
+      return reply(response, 200, {});
+    }
     if (action === "branch") requireMay(person, pc, "copy", "make copies");
     if (action === "merge" && !owner) requireMay(person, pc, "copy", "bring copies back");
     if (action === "programs" && method === "POST") requireMay(person, pc, "programs", "add programs");

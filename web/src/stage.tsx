@@ -1,7 +1,9 @@
 // Shows one screen of the shared PC with everybody's mouse pointers.
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, FileDown } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ToClient } from "../../shared/protocol.ts";
+import { carryFrom, type Carried } from "./carry.ts";
 import { attachInput, KEYS, press, symOf, type View } from "./input.ts";
 import { live, useLive, type Line } from "./live.ts";
 import { bestCodec, Player } from "./player.ts";
@@ -42,6 +44,8 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
   const [ready, setReady] = useState(false);
   const [cursor, setCursor] = useState("default");
   const [pointers, setPointers] = useState<Extract<ToClient, { t: "cursors" }>["list"]>([]);
+  const [carried, setCarried] = useState<Carried | null>(null);
+  const number = useRef<number | null>(null);
   const [dropping, setDropping] = useState(false);
   const [phone] = useState(isPhone);
   const current = useRef(target);
@@ -104,6 +108,7 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
       if (m.t === "at") {
         setShown(size.current);
         setCursor("default");
+        number.current = m.screen;
         settled.current = nameOf({ ...current.current, part: m.part });
         setPart(m.part);
         onAt(m.screen, m.part);
@@ -117,10 +122,12 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
   }), [line, onAt, onLost]);
 
   useLayoutEffect(() => {
-    let timer = 0;
-    const measure = () => {
-      const box = stage.current!.getBoundingClientRect();
-      const scale = Math.min(box.width / shown.width, box.height / shown.height);
+    let timer = 0, calm = 0;
+    const measure = (waiting = false) => {
+      const box = stage.current!.getBoundingClientRect(), wide = box.width / shown.width;
+      const scale = waiting && current.current.screen === null ? wide : Math.min(wide, box.height / shown.height);
+      clearTimeout(calm);
+      if (waiting) calm = window.setTimeout(measure, 2000);
       setFit({ width: shown.width * scale, height: shown.height * scale });
       clearTimeout(timer);
       timer = window.setTimeout(() => {
@@ -133,10 +140,12 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
       }, 250);
     };
     measure();
-    const observer = new ResizeObserver(measure);
+    let first = true;
+    const observer = new ResizeObserver(() => (first ? (first = false) : measure(true)));
     observer.observe(stage.current!);
     return () => {
       observer.disconnect();
+      clearTimeout(calm);
       clearTimeout(timer);
     };
   }, [line, shown, phone, wantedSize]);
@@ -149,9 +158,11 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
       setView,
       leave: () => document.querySelector<HTMLElement>(".shelf button, .tab button")?.focus(),
       cross: (e) => pair?.cross(e) ?? null,
+      carry: phone ? undefined : carryFrom(target.pc, () => number.current, setCarried),
     });
     return () => {
       detach();
+      setCarried(null);
       pair?.close();
     };
   }, [line, float, setView, phone, target.pc, mine, part]);
@@ -166,6 +177,7 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
   const scale = fit.width / shown.width;
 
   return (<>
+    {carried && createPortal(<div className="carried" data-low={carried.y > innerHeight - 90} style={{ left: Math.min(Math.max(carried.x, 0), innerWidth), top: Math.min(Math.max(carried.y, 0), innerHeight) }}><FileDown />{carried.text}</div>, document.body)}
     <div
       ref={stage}
       className="stage"
@@ -185,7 +197,7 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
         void dropped(e.dataTransfer).then(onFiles);
       }}
     >
-      <div className="picture" style={{ width: fit.width, height: fit.height, transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}>
+      <div className="picture" data-own={mine} style={{ width: fit.width, height: fit.height, transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}>
         <canvas ref={canvas} width={1280} height={800} style={{ cursor }} />
         {pointers.map((p) => {
           const person = people.find((x) => x.id === p.person);

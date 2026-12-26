@@ -278,6 +278,17 @@ export class Rooms implements Desk {
     return { agent, screen: info.screen };
   }
 
+  async dragged(pc: string, number: number, person: StoredPerson) {
+    const screen = this.screens.get(pc)?.get(number), agent = this.pcs.live.get(pc)?.agent;
+    if (!agent || !screen || screen.from || !this.viewers(pc, number).some((client) => client.person.id === person.id)) return [];
+    return agent.call<object[]>({ op: "dragged", screen: number });
+  }
+
+  async openOn(pc: string, person: StoredPerson, paths: string[]) {
+    const { agent, screen } = this.seat(pc, person.id, 0);
+    await agent.call({ op: "open", screen, paths });
+  }
+
   seat(pc: string, person: string, part: number) {
     const agent = this.pcs.live.get(pc)?.agent, screen = [...(this.screens.get(pc)?.values() ?? [])].find((open) => open.person === person);
     const chosen = partOf(screen, part) ?? screen?.parts[0];

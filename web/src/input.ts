@@ -32,6 +32,7 @@ interface Options {
   setView: (view: View) => void;
   leave: () => void;
   cross: (e: MouseEvent) => Point | null;
+  carry?: { move: (e: PointerEvent) => void; back: () => void; release: (e: PointerEvent) => boolean };
 }
 
 interface Point {
@@ -81,10 +82,16 @@ export function attachInput(line: Line, stage: HTMLElement, canvas: HTMLCanvasEl
     if (e.pointerType === "touch") return;
     if (!queued) requestAnimationFrame(flush);
     queued = find(e);
+    if (!(buttons & LEFT) || !options.carry) return;
+    const box = canvas.getBoundingClientRect();
+    const inside = e.clientX >= box.left && e.clientX < box.right && e.clientY >= box.top && e.clientY < box.bottom;
+    if (inside || queued.part !== undefined) options.carry.back();
+    else options.carry.move(e);
   });
   const release = (e: PointerEvent) => {
     if (e.pointerType === "touch") return;
     const at = find(e);
+    if (e.type === "pointerup" && e.button === 0 && options.carry?.release(e)) press(line, KEYS.Escape);
     buttons &= ~(MASK[e.button] ?? 0);
     if (e.type === "pointercancel") buttons = 0;
     send(at, buttons);

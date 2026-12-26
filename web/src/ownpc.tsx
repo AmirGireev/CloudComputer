@@ -77,7 +77,7 @@ export function ShowingBar() {
   const names = own?.allowed.map((id) => state!.people.find((person) => person.id === id)?.name).filter(Boolean) ?? [];
   return (
     <div className="showing" role="status">
-      {active.title === "One window" || !active.title.toLowerCase().includes("screen") ? <AppWindow /> : <Monitor />}
+      {active.whole ? <Monitor /> : <AppWindow />}
       <span>Your PC is shown{names.length > 0 && <small>{names.join(", ")} can control it</small>}</span>
       <button type="button" onClick={() => (share.stop(), live.toast("Your PC is no longer shown."))}>Stop</button>
     </div>
