@@ -10,8 +10,8 @@ import { NETWORK, protectNetwork } from "./setup.ts";
 import { secret, shortId, type Store, type StoredPc } from "./store.ts";
 
 export const SHARED = /^[ACD] (\/home\/pc|\/usr\/local|\/opt|\/srv)\//;
-const AGENT_VERSION = 5, QUIET = 90_000;
-const EXPORT_SKIP = [".cache", ".mozilla", ".config/mozilla", ".config/google-chrome", ".config/Code", ".local/share/Trash", ".config/pulse"];
+const AGENT_VERSION = 6, QUIET = 90_000;
+const EXPORT_SKIP = [".cache", ".mozilla", ".config/mozilla", ".config/google-chrome", ".config/accounts", ".config/Code", ".local/share/Trash", ".config/pulse"];
 
 interface Live {
   status: PcStatus;
@@ -334,20 +334,26 @@ export class Pcs {
     return copy;
   }
 
-  async planMerge(id: string): Promise<MergePlan> {
-    const pc = this.get(id);
-    if (!pc.parent) throw new Error("Only a copy can be brought back.");
-    const [branch, target] = await Promise.all([this.on(id), this.on(pc.parent)]);
+  private baseOf(from: StoredPc, into: StoredPc) {
+    let step = into;
+    while (step.parent && step.parent !== from.id) step = this.get(step.parent);
+    return step.parent === from.id ? step.image : from.image;
+  }
+
+  async planMerge(id: string, into: string): Promise<MergePlan> {
+    const pc = this.get(id), goal = this.get(into);
+    if (id === into || pc.root !== goal.root) throw new Error("Choose two PCs that belong together.");
+    const [branch, target] = await Promise.all([this.on(id), this.on(into)]);
     for (const [old, merge] of this.merges) if (merge.branch === id) await this.dropMerge(old);
     const merge = randomUUID();
     const folder = `/var/lib/cloudpc/merge-${merge}`;
-    const from = container(id), to = container(pc.parent);
+    const from = container(id), to = container(into);
     const [diff, before] = await Promise.all([docker(["diff", from]), target.call<string[]>({ op: "mergedBefore", branch: id })]);
     const touched = diff.split("\n").filter((line) => SHARED.test(line)).map((line) => line.slice(2));
     const { changed, gone } = await branch.call<{ changed: string[]; gone: string[] }>({ op: "changed", paths: [...new Set([...touched, ...before])] }, 120_000);
     const paths = [...changed, ...gone];
     const [added, present] = await Promise.all([
-      branch.call<string[]>({ op: "newPackages", name: id }), target.call<string[]>({ op: "installed" }),
+      branch.call<string[]>({ op: "newPackages", name: pc.parent ? id : "image" }), target.call<string[]>({ op: "installed" }),
     ]);
     const programs = added.filter((name) => !present.includes(name));
     await docker(["exec", to, "mkdir", "-p", `${folder}/base`, `${folder}/theirs`, `${folder}/debs`]);
@@ -356,12 +362,12 @@ export class Pcs {
     const list = (names: string[]) => names.map((name) => `${name}\0`).join("");
     const work: Promise<void>[] = [];
     if (changed.length) work.push(pipeBetween(["exec", "-i", from, ...pack("--no-recursion")], list(changed), unpack("theirs"), [0, 1]));
-    if (paths.length) work.push(pipeBetween(["run", "--rm", "-i", "--network", "none", "--entrypoint", "tar", pc.image, ...pack().slice(1)], list(paths), unpack("base"), [0, 1, 2]));
+    if (paths.length) work.push(pipeBetween(["run", "--rm", "-i", "--network", "none", "--entrypoint", "tar", this.baseOf(pc, goal), ...pack().slice(1)], list(paths), unpack("base"), [0, 1, 2]));
     if (programs.length) {
       const collect = `cd /var/cache/apt/archives && while read -r p; do ls "$p"_*.deb 2>/dev/null; done | tar -cf - -T -`;
       work.push(pipeBetween(["exec", "-i", from, "sh", "-c", collect], programs.join("\n") + "\n", unpack("debs")));
     }
-    this.merges.set(merge, { branch: id, target: pc.parent, folder, paths, programs });
+    this.merges.set(merge, { branch: id, target: into, folder, paths, programs });
     try {
       await Promise.all(work);
       const files = await target.call<MergePlan["files"]>({ op: "plan", folder, branch: id, paths }, 120_000);
@@ -378,13 +384,14 @@ export class Pcs {
     const target = await this.on(plan.target);
     this.set(plan.target, { note: `Merging ${this.get(id).name}` });
     try {
+      const undo = await target.call<string | null>({ op: "save", label: `Before merging ${this.get(id).name}`, kind: "merge" }, 600_000);
       const done = plan.programs.length
         ? await target.call<{ installed: string[]; failed: string[] }>({ op: "install", packages: plan.programs, folder: `${plan.folder}/debs` }, 1_800_000)
         : { installed: [], failed: [] };
       const merged = await target.call<Pick<MergeResult, "counts" | "skipped">>(
         { op: "merge", folder: plan.folder, branch: id, paths: plan.paths, choices, label: this.get(id).name }, 300_000,
       );
-      return { ...merged, ...done };
+      return { ...merged, ...done, undo };
     } finally {
       this.set(plan.target, { note: "" });
       await this.dropMerge(merge);
@@ -395,6 +402,17 @@ export class Pcs {
     const plan = this.merges.get(merge);
     this.merges.delete(merge);
     await this.live.get(plan?.target ?? "")?.agent?.call({ op: "clean", folder: plan!.folder }).catch(() => {});
+  }
+
+  async goBack(id: string, save: string, label: string) {
+    const agent = await this.on(id);
+    if (this.state(id).note) throw new Error("This PC is busy. Try again in a moment.");
+    this.set(id, { note: "Going back in time" });
+    try {
+      return await agent.call<{ count: number; failed: string[]; programs: string[] }>({ op: "back", save, label }, 1_800_000);
+    } finally {
+      this.set(id, { note: "" });
+    }
   }
 
   async upload(id: string, path: string, source: Readable, size: string) {

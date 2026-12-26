@@ -15,7 +15,7 @@ REMEMBER = 12
 SKIP = re.compile(
     r"^/opt/cloudpc(/|$)|/applications/mimeinfo\.cache$|/(__pycache__|node_modules/\.cache)(/|$)|\.(part|cloudpc-new)$|"
     r"^/home/pc/\.(cache|mozilla|dbus|gvfs|pki|ICEauthority|Xauthority|xsession-errors|local/share/(Trash|gvfs-metadata|recently-used))|"
-    r"^/home/pc/\.config/(pulse|dconf|mozilla|Code|google-chrome)(/|$)|^/home/pc/\.config/.*(\.(lock|log)|/logs)(/|$)|/xfconf/.*/displays\.xml$"
+    r"^/home/pc/\.config/(pulse|dconf|mozilla|Code|google-chrome|accounts|cloudpc)(/|$)|^/home/pc/\.config/.*(\.(lock|log)|/logs)(/|$)|/xfconf/.*/displays\.xml$"
 )
 LOCK = threading.Lock()
 
