@@ -2,6 +2,8 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Settings } from "../../shared/protocol.ts";
+import { config } from "./config.ts";
 
 export interface StoredPc {
   id: string;
@@ -13,6 +15,7 @@ export interface StoredPc {
   invite: string;
   createdBy: string;
   createdAt: number;
+  given?: boolean;
 }
 
 export interface StoredPerson {
@@ -22,14 +25,18 @@ export interface StoredPerson {
   host: boolean;
   secret: string;
   roots: string[];
+  mayStart?: boolean;
 }
 
 interface State {
   hostKey: string;
   pcs: Record<string, StoredPc>;
   people: Record<string, StoredPerson>;
+  settings?: Partial<Settings>;
+  homeOpen?: boolean;
 }
 
+export const MOST_PEOPLE = 8;
 export const COLORS = ["#d9452b", "#1f6fd1", "#1c8a55", "#b3427f", "#c77a00", "#6a51c9", "#0f8593", "#7d5a3c"];
 export const secret = () => randomBytes(24).toString("base64url");
 export const shortId = () => randomBytes(5).toString("hex");
@@ -57,9 +64,14 @@ export class Store {
     renameSync(`${this.path}.new`, this.path);
   }
 
+  get settings(): Settings {
+    return { people: MOST_PEOPLE, memoryGb: config.memoryGb, cpus: config.cpus, running: config.running, autostart: false, ...this.state.settings };
+  }
+
   addPerson(name: string, host: boolean, root?: string) {
-    const used = Object.values(this.state.people).filter((p) => p.host || !root || p.roots.includes(root)).map((p) => p.color);
-    const color = COLORS.find((c) => !used.includes(c)) ?? COLORS[used.length % COLORS.length]!;
+    const near = Object.values(this.state.people).filter((p) => p.host || !root || p.roots.includes(root));
+    const taken = (color: string) => near.reduce((sum, p) => sum + (p.color === color ? (p.host ? 2 : 1) : 0), 0);
+    const color = COLORS.reduce((best, next) => (taken(next) < taken(best) ? next : best));
     const key = secret();
     const person: StoredPerson = { id: shortId(), name, color, host, secret: hash(key), roots: root ? [root] : [] };
     this.state.people[person.id] = person;
@@ -75,5 +87,13 @@ export class Store {
 
   canUse(person: StoredPerson, pc: StoredPc) {
     return person.host || person.roots.includes(pc.root);
+  }
+
+  owns(person: StoredPerson, pc: StoredPc) {
+    return person.host || pc.createdBy === person.id;
+  }
+
+  mayStart(person: StoredPerson, pc: StoredPc) {
+    return this.owns(person, pc) || person.mayStart === true;
   }
 }

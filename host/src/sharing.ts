@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import { networkInterfaces } from "node:os";
 import type { Sharing } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
-import { docker } from "./docker.ts";
+import { docker, dockerEnv } from "./docker.ts";
 
 const TUNNEL = "cloudpc-tunnel";
 
@@ -20,9 +20,9 @@ export class ShareState {
     this.wire = wire;
   }
 
-  link(token: string) {
+  link(token: string, kind: "join" | "give" = "join") {
     const base = this.address || (this.state.home ? `http://${homeAddress()}:${config.homePort}` : `http://localhost:${config.port}`);
-    return `${base}/join/${token}`;
+    return `${base}/${kind}/${token}`;
   }
 
   async setHome(on: boolean) {
@@ -46,7 +46,7 @@ export class ShareState {
     if (this.tunnel) return;
     this.set({ internet: "starting", problem: "" });
     const args = ["run", "--rm", "--name", TUNNEL, "cloudflare/cloudflared:latest", "tunnel", "--no-autoupdate", "--url", `http://host.docker.internal:${config.port}`];
-    const child = spawn("docker", args, { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+    const child = spawn("docker", args, { windowsHide: true, stdio: ["ignore", "ignore", "pipe"], env: dockerEnv() });
     this.tunnel = child;
     let tail = "";
     child.stderr.on("data", (part: Buffer) => {
@@ -67,7 +67,7 @@ export class ShareState {
   }
 
   clear() {
-    spawnSync("docker", ["rm", "-f", TUNNEL], { windowsHide: true, stdio: "ignore", timeout: 8000 });
+    spawnSync("docker", ["rm", "-f", TUNNEL], { windowsHide: true, stdio: "ignore", timeout: 8000, env: dockerEnv() });
   }
 
   stop() {

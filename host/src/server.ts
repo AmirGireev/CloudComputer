@@ -3,13 +3,15 @@ import { createReadStream, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, normalize, sep } from "node:path";
 import { WebSocketServer } from "ws";
-import type { MergeChoice } from "../../shared/protocol.ts";
+import type { MergeChoice, Settings } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
+import { Helpers } from "./helper.ts";
 import { cleanName, Pcs } from "./pcs.ts";
 import { Rooms } from "./rooms.ts";
 import { SetupState } from "./setup.ts";
+import { Handover } from "./handover.ts";
 import { ShareState } from "./sharing.ts";
-import { same, Store, type StoredPerson } from "./store.ts";
+import { MOST_PEOPLE, same, Store, type StoredPc, type StoredPerson } from "./store.ts";
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2",
@@ -27,7 +29,7 @@ class Refused extends Error {
   }
 }
 
-export function createHost(store = new Store(config.data)) {
+export function createHost(store = new Store(config.data), canAutostart = false) {
   const setup = new SetupState();
   const pcs = new Pcs(store, () => {
     if (setup.state.image !== "ready") throw new Error("Linux is not set up yet.");
@@ -35,8 +37,20 @@ export function createHost(store = new Store(config.data)) {
   });
   const rooms = new Rooms(store, pcs);
   const share = new ShareState(wire);
+  const helpers = new Helpers(rooms, config.addresses);
+  const handover = new Handover(pcs);
+  rooms.settings = () => ({ ...store.settings, most: setup.most, canAutostart });
+  rooms.helper = (person) => helpers.view(person);
+  helpers.onChange = () => rooms.changed();
   rooms.sharing = () => share.state;
-  share.onChange = () => rooms.changed();
+  share.onChange = () => {
+    if (!!store.state.homeOpen !== share.state.home) {
+      store.state.homeOpen = share.state.home;
+      store.save();
+    }
+    rooms.changed();
+  };
+  setup.onChange = () => rooms.changed();
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1_000_000, perMessageDeflate: false });
 
   function cookieOf(request: IncomingMessage) {
@@ -102,12 +116,37 @@ export function createHost(store = new Store(config.data)) {
     if (!person.host) throw new Refused(403, "Only the host can do that.");
   }
 
+  function requireStart(person: StoredPerson, pc: StoredPc) {
+    if (["off", "error"].includes(pcs.state(pc.id).status) && !store.mayStart(person, pc)) throw new Refused(403, `${pc.name} is off. Ask the host to turn it on or to allow you to turn it on.`);
+  }
+
+  function changeSettings(body: Record<string, any>) {
+    const most = setup.most.cpus ? setup.most : { memoryGb: 64, cpus: 64 };
+    const limits = { people: [1, MOST_PEOPLE], memoryGb: [2, most.memoryGb], cpus: [1, most.cpus], running: [1, 8] } as const;
+    const next: Partial<Settings> = { ...store.state.settings };
+    for (const name of ["people", "memoryGb", "cpus", "running"] as const) {
+      if (body[name] === undefined) continue;
+      const [low, high] = limits[name], value = Number(body[name]);
+      if (!Number.isInteger(value) || value < low || value > high) throw new Refused(400, `Choose a number from ${low} to ${high}.`);
+      next[name] = value;
+    }
+    if (typeof body.autostart === "boolean" && canAutostart) next.autostart = body.autostart;
+    store.state.settings = next;
+    store.save();
+    rooms.changed();
+  }
+
   async function api(request: IncomingMessage, response: ServerResponse, url: URL) {
     const method = request.method ?? "GET";
     const parts = url.pathname.split("/").slice(2).map(decodeURIComponent);
     const [area, id = "", action = "", extra = ""] = parts;
     if (method !== "GET" && !sameSite(request)) throw new Refused(403, "This request came from another website.");
 
+    if (area === "give") {
+      handover.check(id);
+      if (method === "GET") return sendDownload(response, "handover.cloudpc", () => handover.send(id, response));
+      if (method === "POST") return reply(response, 200, handover.done(id));
+    }
     if (area === "invite" && method === "GET") {
       const pc = Object.values(store.state.pcs).find((p) => p.invite && same(p.invite, id));
       if (!pc) throw new Refused(404, "This invitation no longer works. Ask for a new link.");
@@ -135,9 +174,22 @@ export function createHost(store = new Store(config.data)) {
       }
       return reply(response, 200, { id: person.id, name: person.name, host: person.host });
     }
+    if (area === "helper") {
+      if (method === "PUT") {
+        if (request.socket.localPort === config.homePort) throw new Refused(403, "Your key would travel unprotected through the home network. Use the internet link, or do this on the host computer.");
+        const body = await bodyOf(request);
+        await helpers.setKey(person.id, body.provider, String(body.key ?? "").trim());
+      } else if (method === "DELETE") helpers.removeKey(person.id);
+      else if (method === "PATCH") {
+        const body = await bodyOf(request);
+        helpers.change(person.id, body.model, body.limit);
+      } else throw new Refused(404, "Not found.");
+      return reply(response, 200, {});
+    }
     if (area === "setup") {
       requireHost(person);
-      if (method === "POST") void setup.build();
+      if (method === "POST" && id === "docker") setup.wake();
+      else if (method === "POST") void setup.build();
       else await setup.check();
       return reply(response, 200, setup.state);
     }
@@ -148,12 +200,26 @@ export function createHost(store = new Store(config.data)) {
       if (typeof body.internet === "boolean") share.setInternet(body.internet);
       return reply(response, 200, share.state);
     }
-    if (area === "people" && method === "DELETE") {
+    if (area === "settings" && method === "PATCH") {
       requireHost(person);
-      const other = store.state.people[id];
+      changeSettings(await bodyOf(request));
+      await pcs.applyLimits();
+      return reply(response, 200, {});
+    }
+    if (area === "people") {
+      requireHost(person);
+      const other = Object.hasOwn(store.state.people, id) ? store.state.people[id] : undefined;
       if (!other || other.host) throw new Refused(404, "This person is not here.");
+      if (method === "PATCH") {
+        other.mayStart = (await bodyOf(request)).mayStart === true;
+        store.save();
+        rooms.changed();
+        return reply(response, 200, {});
+      }
+      if (method !== "DELETE") throw new Refused(404, "Not found.");
       delete store.state.people[id];
       store.save();
+      helpers.removeKey(id);
       rooms.kick(id);
       rooms.changed();
       return reply(response, 200, {});
@@ -168,8 +234,12 @@ export function createHost(store = new Store(config.data)) {
       requireHost(person);
       return reply(response, 200, await pcs.open(request, person.id));
     }
+    if (id === "take" && method === "POST") {
+      requireHost(person);
+      return reply(response, 200, await handover.take(String((await bodyOf(request)).link ?? ""), person.id));
+    }
     const pc = requirePc(person, id);
-    const owner = person.host || pc.createdBy === person.id;
+    const owner = store.owns(person, pc);
     if (!action && method === "PATCH") {
       if (!owner) throw new Refused(403, "Only the person who made it can rename it.");
       pcs.rename(id, cleanName((await bodyOf(request)).name, pc.name));
@@ -186,17 +256,23 @@ export function createHost(store = new Store(config.data)) {
       pcs.renewInvite(id);
       return reply(response, 200, { link: share.link(pcs.get(pc.root).invite) });
     }
+    if (action === "off" && method === "POST") {
+      if (!rooms.mayStop(person, pc)) throw new Refused(403, "You can only turn it off when nobody else is in there.");
+      await pcs.off(id);
+      return reply(response, 200, {});
+    }
+    if (action === "give" && method === "POST") {
+      requireHost(person);
+      return reply(response, 200, { link: share.link(handover.offer(id), "give") });
+    }
+    requireStart(person, pc);
+    if (action === "merge" && pc.parent) requireStart(person, pcs.get(pc.parent));
     if (action === "on" && method === "POST") {
       await pcs.on(id);
       return reply(response, 200, {});
     }
-    if (action === "off" && method === "POST") {
-      if (!owner) throw new Refused(403, "Only the person who made it can turn it off.");
-      await pcs.off(id);
-      return reply(response, 200, {});
-    }
     if (action === "branch" && method === "POST") {
-      const name = cleanName((await bodyOf(request)).name, `${person.name}'s branch`);
+      const name = cleanName((await bodyOf(request)).name, `${person.name}'s copy`);
       return reply(response, 200, { id: await pcs.branch(id, name, person.id) });
     }
     if (action === "merge" && method === "GET") return reply(response, 200, await pcs.planMerge(id));
@@ -215,6 +291,12 @@ export function createHost(store = new Store(config.data)) {
       const names = (await bodyOf(request)).packages;
       if (!Array.isArray(names) || !names.length || names.length > 20) throw new Refused(400, "Choose a program first.");
       return reply(response, 200, await agent.call({ op: "install", packages: names.map(String) }, 1_800_000));
+    }
+    if (action === "helper") {
+      if (method === "POST") helpers.start(person.id, person.name, id, String((await bodyOf(request)).text ?? ""));
+      else if (method === "DELETE") helpers.stop(person.id);
+      else throw new Refused(404, "Not found.");
+      return reply(response, 200, {});
     }
     if (action === "files" && method === "GET") {
       return reply(response, 200, await (await pcs.on(id)).call({ op: "list", path: url.searchParams.get("path") ?? "" }));
@@ -288,5 +370,5 @@ export function createHost(store = new Store(config.data)) {
 
   const server = createServer();
   wire(server);
-  return { server, store, setup, pcs, rooms, share };
+  return { server, store, setup, pcs, rooms, share, helpers, handover };
 }

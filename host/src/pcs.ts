@@ -10,7 +10,7 @@ import { NETWORK, protectNetwork } from "./setup.ts";
 import { secret, shortId, type Store, type StoredPc } from "./store.ts";
 
 const SHARED = /^[ACD] (\/home\/pc|\/usr\/local|\/opt|\/srv)\//;
-const EXPORT_SKIP = [".cache", ".mozilla", ".config/mozilla", ".local/share/Trash", ".config/pulse"];
+const EXPORT_SKIP = [".cache", ".mozilla", ".config/mozilla", ".config/google-chrome", ".config/Code", ".local/share/Trash", ".config/pulse"];
 
 interface Live {
   status: PcStatus;
@@ -71,6 +71,10 @@ export class Pcs {
     this.onChange();
   }
 
+  running() {
+    return [...this.live].filter(([, pc]) => pc.status !== "off" && pc.status !== "error").map(([id]) => id);
+  }
+
   async recover() {
     const running = (await docker(["ps", "--filter", "label=cloudpc", "--format", "{{.Names}}"])).split("\n");
     await Promise.allSettled(Object.keys(this.store.state.pcs).filter((id) => running.includes(container(id))).map((id) => this.on(id)));
@@ -108,9 +112,12 @@ export class Pcs {
       const known = (await docker(["ps", "-a", "--filter", `name=^${name}$`, "--format", "{{.State}}"])).trim();
       await this.protect();
       if (known !== "running") {
-        const running = [...this.live.values()].filter((l) => l.agent).length;
-        if (running >= config.maxRunning) throw new Error(`Only ${config.maxRunning} PCs can run at the same time. Turn one off first.`);
-        if (known) await docker(["start", name]);
+        const running = [...this.live.values()].filter((l) => l.agent).length, most = this.store.settings.running;
+        if (running >= most) throw new Error(`Only ${most} ${most === 1 ? "PC" : "PCs"} can run at the same time. Turn one off first.`);
+        if (known) {
+          await this.limit(pc.id, false);
+          await docker(["start", name]);
+        }
         else await docker(this.runArguments(pc));
       }
       const port = Number(/127\.0\.0\.1:(\d+)/.exec(await docker(["port", name, "7000/tcp"]))?.[1]);
@@ -120,6 +127,10 @@ export class Pcs {
         this.set(pc.id, { agent: null, status: "off" });
         this.onGone(pc.id);
       });
+      if (pc.given) {
+        delete pc.given;
+        this.store.save();
+      }
       this.set(pc.id, { status: "on", agent });
       this.onAgent(pc, agent);
       return agent;
@@ -129,13 +140,25 @@ export class Pcs {
     }
   }
 
+  async applyLimits() {
+    await Promise.all([...this.live].filter(([, l]) => l.agent).map(([id]) => this.limit(id, true)));
+  }
+
+  private async limit(id: string, inUse: boolean) {
+    const name = container(id), { memoryGb, cpus } = this.store.settings;
+    const now = Number(await docker(["inspect", name, "--format", "{{.HostConfig.Memory}}"]));
+    const memory = inUse && memoryGb * 2 ** 30 < now ? [] : ["--memory", `${memoryGb}g`, "--memory-swap", `${memoryGb * 2}g`];
+    await docker(["update", "--cpus", String(cpus), ...memory, name]);
+  }
+
   private protect() {
     this.guarding ??= protectNetwork(this.image()).finally(() => (this.guarding = null));
     return this.guarding;
   }
 
   private runArguments(pc: StoredPc) {
-    const limits = ["--memory", `${config.memoryGb}g`, "--cpus", String(config.cpus), "--pids-limit", "3000", "--shm-size", "1g"];
+    const { memoryGb, cpus } = this.store.settings;
+    const limits = ["--memory", `${memoryGb}g`, "--memory-swap", `${memoryGb * 2}g`, "--cpus", String(cpus), "--pids-limit", "3000", "--shm-size", "1g"];
     return [
       "run", "-d", "--init", "--name", container(pc.id), "--hostname", "cloud-pc", "--label", "cloudpc", "--network", NETWORK, ...limits,
       "--cap-drop", "NET_RAW", "--cap-drop", "MKNOD", "-p", "127.0.0.1::7000", "-e", `CLOUDPC_TOKEN=${pc.token}`, "-e", `CLOUDPC_ID=${pc.id}`,
@@ -157,7 +180,7 @@ export class Pcs {
 
   async remove(id: string) {
     const pc = this.get(id);
-    if (this.children(id).length) throw new Error("Delete its branches first.");
+    if (this.children(id).length) throw new Error("Delete its copies first.");
     await this.off(id);
     await docker(["rm", "-f", container(id)]).catch(() => {});
     if (pc.parent) await docker(["rmi", pc.image]).catch(() => {});
@@ -171,6 +194,12 @@ export class Pcs {
 
   rename(id: string, name: string) {
     this.get(id).name = name;
+    this.store.save();
+    this.onChange();
+  }
+
+  markGiven(id: string) {
+    this.get(id).given = true;
     this.store.save();
     this.onChange();
   }
@@ -199,7 +228,7 @@ export class Pcs {
 
   async planMerge(id: string): Promise<MergePlan> {
     const pc = this.get(id);
-    if (!pc.parent) throw new Error("Only a branch can be merged.");
+    if (!pc.parent) throw new Error("Only a copy can be brought back.");
     const [branch, target] = await Promise.all([this.on(id), this.on(pc.parent)]);
     for (const [old, merge] of this.merges) if (merge.branch === id) await this.dropMerge(old);
     const merge = randomUUID();

@@ -13,6 +13,7 @@ const port = 4790 + 2 * ["together", "branches", "crowd"].indexOf(part ?? "toget
 const data = mkdtempSync(join(tmpdir(), "cloudpc-test-"));
 Object.assign(process.env, { CLOUDPC_PORT: String(port), CLOUDPC_HOME_PORT: String(port + 1), CLOUDPC_DATA: data, CLOUDPC_MEMORY_GB: "2" });
 const { createHost } = await import("../src/server.ts");
+const { Store } = await import("../src/store.ts");
 const { PACKET } = await import("../../shared/protocol.ts");
 const host = createHost();
 const base = `http://localhost:${port}`;
@@ -80,6 +81,7 @@ class Guest {
       const message = JSON.parse(packet.toString());
       if (message.t === "state") this.state = message;
       if (message.t === "at") this.at = message;
+      if (message.t === "size") Object.assign(this.at, { width: message.width, height: message.height });
       if (message.t === "cursors") this.cursors = message.list;
       if (message.t === "shape") this.shapes++;
       if (message.t === "clip") this.clip = message.text;
@@ -92,18 +94,18 @@ class Guest {
     this.socket.send(JSON.stringify(message));
   }
 
-  async enter(pc: string, width = 1280, height = 800, codec = "h264") {
+  async enter(pc: string, width = 1280, height = 800, codec = "h264", second = false) {
     this.at = null;
     this.packets = [];
     this.send({ t: "codec", codec });
-    this.send({ t: "enter", pc, width, height, phone: false });
+    this.send({ t: "enter", pc, width, height, phone: false, second });
     return this.arrive();
   }
 
-  async view(pc: string, screen: number) {
+  async view(pc: string, screen: number, second = false) {
     this.at = null;
     this.packets = [];
-    this.send({ t: "view", pc, screen });
+    this.send({ t: "view", pc, screen, second });
     return this.arrive();
   }
 
@@ -134,11 +136,12 @@ class Guest {
 const ann = new Guest(), ben = new Guest(), stranger = new Guest();
 const windowAt = (pc: string, screen: number, name: string, x: number, file: string) =>
   inside(pc, `cd ~ && DISPLAY=:${screen} XAUTHORITY=$(ls -t /tmp/.cloudpc*/auth 2>/dev/null | head -1) nohup xfce4-terminal --disable-server --title=${name} --geometry=50x20+${x}+60 -x sh -c 'cat > ${file}' >/dev/null 2>&1 &`);
-let pc = "", branch = "", opened = "";
+const other = createHost(new Store(join(data, "other")));
+let pc = "", branch = "", opened = "", taken = "";
 
 try {
   await new Promise<void>((done) => host.server.listen(port, "127.0.0.1", done));
-  await host.setup.check();
+  await Promise.all([host.setup.check(), other.setup.check()]);
   assert.equal(host.setup.state.image, "ready", "Set up Linux in the app first");
 
   await step("host link signs in, wrong key does not", async () => {
@@ -247,6 +250,17 @@ try {
       delays.sort((x, y) => x - y);
       times.delay = `${Math.round(delays[6]!)} ms typical, ${Math.round(delays.at(-1)!)} ms worst`;
     });
+    await step("changing the window size again and again", async () => {
+      for (let i = 0; i < 24; i++, await wait(150)) ann.send({ t: "size", width: i % 2 ? 1280 : 700 + 10 * i, height: i % 3 ? 800 : 420 });
+      for (const [width, height] of [[540, 1020], [1280, 800]]) {
+        ann.send({ t: "size", width, height });
+        await until("the new size", () => ann.at.width === width && ann.at.height === height, 4000);
+      }
+      ann.packets = [];
+      ann.send({ t: "keyframe" });
+      await until("a picture", () => ann.packets.some((p) => p.key), 4000);
+      assert.equal(ann.lost, "");
+    });
     await step("simple picture mode for browsers without video", async () => {
       await ben.enter(pc, 1000, 700, "jpeg");
       assert.ok(ben.packets.some((p) => p.kind === PACKET.jpeg));
@@ -266,6 +280,36 @@ E`);
       const sound = ann.packets.filter((p) => p.kind === PACKET.audio);
       assert.ok(sound.length > 20 && sound.some((p) => p.size > 60), `${sound.length} packets`);
       ann.send({ t: "sound", on: false });
+    });
+    await step("a second screen: move a window there, type, watch and close it", async () => {
+      const wing = new Guest();
+      wing.cookie = ann.cookie;
+      await wing.connect();
+      await wing.enter(pc, 900, 640, "h264", true);
+      assert.deepEqual([wing.at.width, wing.at.height, wing.at.second], [900, 640, true]);
+      const x = `DISPLAY=:${annScreen}`, place = () => inside(pc, `${x} xwininfo -name wide | awk '/Absolute upper-left X/ {print $4} /Width/ {print $2}'`).trim().split("\n").map(Number) as [number, number];
+      assert.match(inside(pc, `${x} xrandr`), /VNC-1 connected 900x640\+1280\+0/);
+      windowAt(pc, annScreen, "wide", 200, "wide.txt");
+      await until("the window", () => inside(pc, "pgrep -xc cat || true").trim() === "1");
+      await wait(900);
+      ann.send({ t: "pointer", x: 400, y: 72, buttons: 0 });
+      ann.send({ t: "pointer", x: 400, y: 72, buttons: 1 });
+      for (let i = 1; i <= 8; i++, await wait(40)) ann.send({ t: "pointer", x: 400 + 100 * i, y: 80, buttons: 1 });
+      for (let i = 1; i <= 8; i++, await wait(40)) ann.send({ t: "pointer", x: 60 * i, y: 90, buttons: 1, second: true });
+      ann.send({ t: "pointer", x: 480, y: 90, buttons: 0, second: true });
+      await until("the window on the second screen", () => place()[0] >= 1280, 4000);
+      await wait(300);
+      wing.click(500, 250);
+      await wait(150);
+      await wing.type("over here\n");
+      await until("the text", () => inside(pc, "cat ~/wide.txt") === "over here\n", 4000);
+      await ben.view(pc, annScreen, true);
+      assert.deepEqual([ben.at.width, ben.at.second], [900, true]);
+      wing.socket.close();
+      await until("the closed second screen", () => ben.lost, 8000);
+      ben.lost = "";
+      await until("the window back on the first screen", () => place()[0] + place()[1] <= 1280, 4000);
+      inside(pc, "pkill -x cat; true");
     });
   }
   if (branches) {
@@ -328,6 +372,35 @@ E`);
       assert.equal(inside(id, "cat ~/only.txt; ls /usr/games/sl"), "branch\n/usr/games/sl\n");
       return id;
     });
+    await step("settings reach running PCs", async () => {
+      await ann.api("PATCH", "settings", { cpus: 2, memoryGb: 3 });
+      const limits = () => execFileSync("docker", ["inspect", `cloudpc-${pc}`, "--format", "{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}"], { encoding: "utf8" }).trim();
+      await until("the new limits", () => limits() === `${2e9} ${3 * 2 ** 30}`, 8000).catch(() => assert.fail(limits()));
+    });
+    await step("a friend turns the PC on without the host, once allowed", async () => {
+      await ann.api("POST", `pcs/${pc}/off`);
+      assert.equal((await ben.request("POST", `/api/pcs/${pc}/on`, {})).status, 403);
+      ben.lost = "";
+      ben.send({ t: "enter", pc, width: 1000, height: 700, phone: false });
+      assert.match(await until("the answer", () => ben.lost), /Ask the host/);
+      await ann.api("PATCH", `people/${ann.state.people.find((p: any) => p.name === "Ben").id}`, { mayStart: true });
+      ann.socket.close();
+      await ben.enter(pc, 1000, 700);
+      assert.equal(ben.state.pcs.find((p: any) => p.id === pc).mayStop, true);
+      await ann.connect();
+      await ann.enter(pc);
+      assert.equal((await ben.request("POST", `/api/pcs/${pc}/off`, {})).status, 403);
+    });
+    await step("hand the PC over to another Cloud-PC", async () => {
+      const { link } = await ann.api("POST", `pcs/${pc}/give`);
+      const result = await other.handover.take(link, "someone");
+      taken = result.id;
+      assert.deepEqual(result.failed, []);
+      assert.equal(inside(taken, "cat ~/only.txt; ls /usr/games/sl"), "branch\n/usr/games/sl\n");
+      await until("the old PC to turn off", () => ann.state.pcs.find((p: any) => p.id === pc).status === "off");
+      assert.ok(ann.state.pcs.find((p: any) => p.id === pc).given);
+      await assert.rejects(other.handover.take(link, "someone"), /no longer works/);
+    });
     await step("removed people are out at once", async () => {
       const id = ann.state.people.find((p: any) => p.name === "Ben").id;
       const closed = new Promise((done) => ben.socket.once("close", done));
@@ -348,7 +421,7 @@ E`);
       }
       await Promise.all(crew.slice(0, 6).map((guest) => guest.enter(pc, 1280, 720)));
       crew[6]!.send({ t: "enter", pc, width: 800, height: 600, phone: false });
-      assert.match(await until("the answer", () => crew[6]!.lost), /8 screens/);
+      assert.match(await until("the answer", () => crew[6]!.lost), /is full/);
       const screens = ann.state.pcs[0].screens.map((s: any) => s.screen);
       assert.equal(new Set(screens).size, 8);
     });
@@ -398,6 +471,7 @@ E`);
     });
     await step("closing screens frees the seats", async () => {
       await ann.api("DELETE", `pcs/${pc}/screens/${ann.state.pcs[0].screens.at(-1).screen}`);
+      await until("the free seat", () => ann.state.pcs[0].screens.length === 7);
       await crew[6]!.enter(pc, 800, 600);
     });
   }
@@ -406,6 +480,7 @@ E`);
   process.exitCode = 1;
 } finally {
   console.log(times);
+  if (taken) await other.pcs.remove(taken).catch((problem) => console.log(problem.message));
   for (const id of [branch, opened, pc].filter(Boolean)) await host.pcs.remove(id).catch((problem) => console.log(problem.message));
   rmSync(data, { recursive: true, force: true });
   process.exit();

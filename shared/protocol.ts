@@ -8,6 +8,7 @@ export interface Person {
   name: string;
   color: string;
   host: boolean;
+  mayStart: boolean;
   online: boolean;
   at: { pc: string; screen: number } | null;
 }
@@ -19,6 +20,7 @@ export interface ScreenInfo {
   height: number;
   phone: boolean;
   watchOnly: boolean;
+  second: { width: number; height: number } | null;
 }
 
 export interface Pc {
@@ -31,6 +33,22 @@ export interface Pc {
   createdBy: string;
   createdAt: number;
   screens: ScreenInfo[];
+  mayStart: boolean;
+  mayStop: boolean;
+  given: boolean;
+}
+
+export interface Settings {
+  people: number;
+  memoryGb: number;
+  cpus: number;
+  running: number;
+  autostart: boolean;
+}
+
+export interface HostSettings extends Settings {
+  most: { memoryGb: number; cpus: number };
+  canAutostart: boolean;
 }
 
 export interface Sharing {
@@ -69,29 +87,49 @@ export interface FileList {
 }
 
 export interface Setup {
-  docker: "checking" | "missing" | "off" | "ready";
+  docker: "checking" | "missing" | "off" | "starting" | "ready";
   image: "missing" | "building" | "ready" | "failed";
   progress: number;
   step: string;
 }
 
+export type HelperProvider = "claude" | "openai" | "gemini";
+
+export interface HelperNote {
+  from: "you" | "helper" | "step" | "problem";
+  text: string;
+}
+
+export interface Helper {
+  name: string;
+  maker: string;
+  model: string;
+  models: { id: string; about: string }[];
+  limit: number;
+  spent: number;
+  pc: string;
+  status: "idle" | "working";
+  screen: number | null;
+  notes: HelperNote[];
+}
+
 export type ToServer =
-  | { t: "enter"; pc: string; width: number; height: number; phone: boolean }
-  | { t: "view"; pc: string; screen: number }
+  | { t: "enter"; pc: string; width: number; height: number; phone: boolean; second?: boolean }
+  | { t: "view"; pc: string; screen: number; second?: boolean }
   | { t: "away" }
   | { t: "codec"; codec: Codec }
   | { t: "sound"; on: boolean }
   | { t: "thumbs"; on: boolean }
   | { t: "size"; width: number; height: number }
-  | { t: "pointer"; x: number; y: number; buttons: number }
+  | { t: "pointer"; x: number; y: number; buttons: number; second?: boolean }
   | { t: "key"; sym: number; down: boolean }
   | { t: "paste"; text: string }
   | { t: "keyframe" }
   | { t: "watchOnly"; on: boolean };
 
 export type ToClient =
-  | { t: "state"; me: string; people: Person[]; pcs: Pc[]; invites: Record<string, string>; sharing: Sharing | null }
-  | { t: "at"; pc: string; screen: number; width: number; height: number }
+  | { t: "state"; me: string; people: Person[]; pcs: Pc[]; invites: Record<string, string>; sharing: Sharing | null; settings: HostSettings | null; helper: Helper | null }
+  | { t: "at"; pc: string; screen: number; second: boolean; width: number; height: number }
   | { t: "lost"; reason: string }
   | { t: "size"; width: number; height: number }
   | { t: "shape"; x: number; y: number; png: string }

@@ -75,6 +75,31 @@ test("only the host link makes a host", async () => {
   assert.equal(store.state.pcs.one!.name, "Renamed");
 });
 
+test("only the host changes settings and says who may turn a PC on", async () => {
+  const cookie = cookieOf(await call("GET", `/host?key=${store.state.hostKey}`));
+  const guest = cookieOf(await call("POST", "/api/join", "", { token: "invite-one", name: "Cleo" }));
+  const id = guest.split("=")[1]!.split(".")[0]!;
+  assert.equal((await call("PATCH", "/api/settings", guest, { people: 3 })).status, 403);
+  assert.equal((await call("PATCH", "/api/settings", cookie, { people: 99 })).status, 400);
+  assert.equal((await call("PATCH", "/api/settings", cookie, { people: 3, memoryGb: 4 })).status, 200);
+  assert.deepEqual([store.settings.people, store.settings.memoryGb], [3, 4]);
+  assert.equal((await call("POST", "/api/pcs/one/on", guest)).status, 403);
+  assert.equal((await call("GET", "/api/pcs/one/files", guest)).status, 403);
+  assert.equal((await call("PATCH", `/api/people/${id}`, guest, { mayStart: true })).status, 403);
+  assert.equal((await call("PATCH", `/api/people/${id}`, cookie, { mayStart: true })).status, 200);
+  assert.equal(store.mayStart(store.state.people[id]!, store.state.pcs.one!), true);
+});
+
+test("a PC can only be handed over with a fresh link from the host", async () => {
+  const guest = cookieOf(await call("POST", "/api/join", "", { token: "invite-one", name: "Dan" }));
+  assert.equal((await call("POST", "/api/pcs/one/give", guest)).status, 403);
+  assert.equal((await call("GET", "/api/give/wrong-wrong-wrong-wrong")).ok, false);
+  const token = host.handover.offer("one");
+  assert.throws(() => host.handover.done(token), /no longer works/);
+  await assert.rejects(host.handover.take("https://example.com/join/abc", "x"), /not a handover link/);
+  await assert.rejects(host.handover.take(`${base}/give/wrong-wrong-wrong-wrong`, "x"), /no longer works/);
+});
+
 test("a replaced link stops working", async () => {
   const cookie = cookieOf(await call("GET", `/host?key=${store.state.hostKey}`));
   assert.equal((await call("POST", "/api/pcs/two/link", cookie)).status, 200);
