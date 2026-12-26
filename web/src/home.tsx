@@ -1,13 +1,15 @@
 // Shows all shared PCs with their branches and lets the host add new ones.
 import { FolderInput, MonitorSmartphone, Pencil, Plus, Power, Send, Settings, Trash2 } from "lucide-react";
 import { useEffect, useState, type CSSProperties } from "react";
-import type { Pc, Setup } from "../../shared/protocol.ts";
+import type { Pc, Setup, ToClient } from "../../shared/protocol.ts";
 import { api } from "./api.ts";
+import { Backdrop } from "./backdrop.tsx";
 import { useLive } from "./live.ts";
 import { HandOver, TakeOver } from "./panels.tsx";
 import { Face, Panel, useTask } from "./parts.tsx";
 import { AppSettings, PcSettings } from "./rules.tsx";
 import { elsewhere, joinThere, ShareTwin, StaleTwin, twinText } from "./twin.tsx";
+import { coverOf } from "./walls.ts";
 
 export function Home({ go }: { go: (path: string) => void }) {
   const { state } = useLive();
@@ -38,13 +40,14 @@ export function Home({ go }: { go: (path: string) => void }) {
     };
   }, [me?.host]);
 
-  if (!state || !me) return <main className="home"><p className="quiet">Connecting to the host</p></main>;
+  if (!state || !me) return <main className="home"><Backdrop /><p>Connecting to the host</p></main>;
   const roots = state.pcs.filter((pc) => !pc.parent).sort((a, b) => Number(b.status === "on") - Number(a.status === "on") || a.createdAt - b.createdAt);
   const usable = !me.host || (setup?.docker === "ready" && setup.image === "ready");
 
   const first = (me.host && setup && !usable) || (usable && !roots.length);
   return (
-    <main className="home" data-first={first}>
+    <main className="home">
+      <Backdrop />
       <header className="home-head">
         <img src="/icon.svg" alt="" width="36" height="36" />
         <h1>Cloud-PC</h1>
@@ -68,6 +71,7 @@ export function Home({ go }: { go: (path: string) => void }) {
           </div>}
         </section>
       )}
+      {usable && !!roots.length && <section className="welcome"><h2>Pick a PC</h2><p>{lively(state)}</p></section>}
       {roots.map((pc) => <ul key={pc.id} className="family"><Branch pc={pc} go={go} onRemove={setRemoving} onName={setNaming} onGive={setGiving} onRules={setRuling} onShare={(pc) => setSharing(pc.id)} /></ul>)}
       {adding && <NewPc onClose={() => setAdding(false)} go={go} />}
       {open === "take" && <TakeOver onClose={() => setOpen("")} onDone={(id, shared) => (shared ? setOpen("") : go(`/pc/${id}`))} />}
@@ -87,6 +91,14 @@ export function Home({ go }: { go: (path: string) => void }) {
       )}
     </main>
   );
+}
+
+function lively({ pcs, people, me }: Extract<ToClient, { t: "state" }>) {
+  const on = pcs.filter((pc) => pc.status === "on").length;
+  const inside = people.filter((p) => p.at && p.id !== me && pcs.some((pc) => pc.id === p.at!.pc)).map((p) => p.name);
+  if (!on) return "All of them are off right now.";
+  const names = inside.length > 3 ? `${inside.length} people are` : inside.length > 1 ? `${inside.slice(0, -1).join(", ")} and ${inside.at(-1)} are` : inside.length ? `${inside[0]} is` : "";
+  return `${on === 1 ? "One is" : `${on} are`} on${names ? `, and ${names} inside` : ""}.`;
 }
 
 interface Naming {
@@ -138,9 +150,11 @@ function Branch({ pc, go, onRemove, onName, onGive, onRules, onShare }: { onShar
   const words = pc.given && !on ? "Handed over. You can delete it here." : locked ? "Off. Ask the host to turn it on." : { on: here.length ? "" : "On, nobody here", off: there ? "" : "Off", starting: "Starting", busy: pc.note, error: pc.note || "Could not start" }[pc.status];
   return (<>
     <li className={pc.parent ? "pc copy-of" : "pc"} data-status={pc.status} style={{ "--maker": maker?.color ?? "var(--line)" } as CSSProperties}>
-      <button type="button" className="glass" disabled={locked || !!busy} onClick={open} aria-label={`Open ${pc.name}`}>
-        {picture && on ? <img src={picture} alt="" /> : pc.status === "starting" && <span className="working" />}
-      </button>
+      <div className="monitor">
+        <button type="button" className="glass" disabled={locked || !!busy} onClick={open} aria-label={`Open ${pc.name}`} style={{ backgroundImage: coverOf(pc.id) }}>
+          {picture && on ? <img src={picture} alt="" /> : pc.status === "starting" && <span className="working" />}
+        </button>
+      </div>
       <div className="about">
         <h2>{pc.name}</h2>
         {parent && <p className="quiet">Copy of {parent.name}</p>}

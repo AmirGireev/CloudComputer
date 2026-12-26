@@ -56,7 +56,7 @@ function openWindow() {
     return win.focus();
   }
   if (!link) return;
-  win = new BrowserWindow({ width: 1360, height: 860, minWidth: 420, minHeight: 480, show: false, title: "Cloud-PC", icon: picture("icon.png"), backgroundColor: "#51356f", webPreferences: { preload: picture("../preload.cjs"), backgroundThrottling: false } });
+  win = new BrowserWindow({ width: 1360, height: 860, minWidth: 420, minHeight: 480, show: false, title: "Cloud-PC", icon: picture("icon.png"), backgroundColor: "#3a1f5c", webPreferences: { preload: picture("../preload.cjs"), backgroundThrottling: false } });
   win.once("ready-to-show", () => win?.show());
   win.webContents.setWindowOpenHandler(({ url, features }) => {
     if (own(url) && new URL(url).pathname.startsWith("/screen/")) {

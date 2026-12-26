@@ -1,12 +1,12 @@
-/* Sets the look of all pages: quiet surfaces, people as the only strong colours, dusk hills as the backdrop. */
+/* Sets the look of all pages: quiet surfaces, people as the only strong colours, everyone's pointers as the backdrop. */
 :root {
   color-scheme: light dark;
-  --shell: #f1ecef; --panel: #fdfcfd; --ink: #2a1f29; --muted: #6d5d68; --line: #dbd0d6; --action: #a62f5a; --on-action: #fff; --danger: #a3271c; --wall: #51356f; --path: #e39a5f;
+  --shell: #f1ecef; --panel: #fdfcfd; --ink: #2a1f29; --muted: #6d5d68; --line: #dbd0d6; --action: #a62f5a; --on-action: #fff; --danger: #a3271c; --wall: #51356f; --path: #e39a5f; --night: #3a1f5c;
   font: 400 1rem/1.5 "Inter Variable", system-ui, sans-serif;
   color: var(--ink); background: var(--shell);
 }
 @media (prefers-color-scheme: dark) {
-  :root { --shell: #1c1420; --panel: #2a1f2f; --ink: #f2e9ef; --muted: #b9a8b4; --line: #4a3b4f; --action: #f192b2; --on-action: #33101f; --danger: #ff9d94; }
+  :root { --shell: #1c1420; --panel: #2a1f2f; --ink: #f2e9ef; --muted: #b9a8b4; --line: #4a3b4f; --action: #f192b2; --on-action: #33101f; --danger: #ff9d94; --night: #24133b; }
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
@@ -40,30 +40,49 @@ progress { width: 100%; height: .6rem; accent-color: var(--action); }
 .working { display: inline-block; width: 1em; height: 1em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: turn .9s linear infinite; vertical-align: -.15em; }
 @keyframes turn { to { rotate: 1turn; } }
 
-.home { max-width: 72rem; min-height: 100%; margin: 0 auto; padding: clamp(1rem, 3vw, 2rem); display: flex; flex-direction: column; gap: 2.5rem; }
+.backdrop { position: fixed; inset: 0; z-index: -1; width: 100%; height: 100%; background: var(--night); }
+.way { fill: none; stroke-width: 60; stroke-linecap: round; stroke-dasharray: 1; }
+.way.edge { stroke: var(--night); stroke-width: 84; }
+.tip { stroke: var(--night); stroke-width: 18; stroke-linejoin: round; paint-order: stroke; }
+@media (max-width: 48rem) { .backdrop g:first-child .way:not(.edge) { stroke: #6a4593; } .backdrop g:first-child .tip { fill: #6a4593; } }
+@media (prefers-reduced-motion: no-preference) {
+  .backdrop[data-arrived="false"] .way { animation: travel 1.1s cubic-bezier(.3, .1, .2, 1) backwards; animation-delay: inherit; }
+  .backdrop[data-arrived="false"] .tip { animation: arrive .3s cubic-bezier(.2, 1.6, .4, 1) .85s backwards; }
+}
+@keyframes travel { from { stroke-dashoffset: 1; } }
+@keyframes arrive { from { scale: 0; } }
+
+.home, .scene { position: relative; isolation: isolate; }
+.home { max-width: 72rem; min-height: 100%; margin: 0 auto; padding: clamp(1rem, 3vw, 2rem); display: flex; flex-direction: column; gap: 1.6rem; }
+.home > p { color: #fff; }
+.home-head { --action: #ffe3c4; --on-action: #2b1540; --ink: #fff; --panel: rgb(36 19 59 / .72); --line: rgb(255 255 255 / .28); --muted: rgb(255 255 255 / .7); color: #fff; }
 .home-head { display: flex; align-items: center; flex-wrap: wrap; gap: .7rem; }
 .home-head h1 { font-size: 1.25rem; font-weight: 700; }
 .actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-left: auto; }
 .panel .actions { margin: 0; }
 .me { border-color: transparent; background: none; }
-.home[data-first="true"] { max-width: none; background: url("/hills.svg") center bottom / cover; }
-.home[data-first="true"] .home-head { color: #fff; }
+.welcome { padding: clamp(1.2rem, 5vh, 3.2rem) 0 clamp(.4rem, 2vh, 1.2rem); color: #fff; }
+.welcome h2 { font-size: clamp(2.4rem, 6vw, 4rem); font-weight: 750; letter-spacing: -.035em; }
+.welcome p { width: fit-content; margin: .5rem 0 0 -.6rem; padding: .1rem .6rem; border-radius: 9px; background: var(--night); font-size: 1.1rem; }
 .empty, .card { display: grid; justify-items: start; gap: 1rem; width: min(30rem, 100%); margin: auto; padding: clamp(1.4rem, 4vw, 2.4rem); border-radius: 18px; background: var(--panel); box-shadow: 0 24px 60px rgb(33 18 51 / .35); }
 .empty h2, .card h1 { font-size: clamp(1.7rem, 4vw, 2.2rem); font-weight: 700; letter-spacing: -.02em; overflow-wrap: anywhere; }
 .empty pre { max-width: 100%; overflow: auto; font-size: .85rem; white-space: pre-wrap; }
 .empty ol { display: grid; gap: .5rem; margin: 0; padding-left: 1.3rem; }
 .empty .main, .card .main { min-height: 3rem; padding: .5rem 1.4rem; }
 .card form { display: grid; gap: 1.1rem; width: 100%; }
-.scene { display: grid; min-height: 100%; padding: 1rem; background: url("/hills.svg") center bottom / cover; }
+.scene { display: grid; min-height: 100%; padding: 1rem; }
 
-.family { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr)); gap: 1.4rem; }
+.family { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr)); gap: 1.8rem 1.4rem; padding: clamp(1rem, 2.4vw, 1.8rem); border-radius: 22px; background: var(--panel); }
 .pc { display: grid; align-content: start; gap: .9rem; }
 .pc:not(.copy-of) { grid-column: 1 / -1; grid-template-columns: minmax(0, 1.7fr) minmax(14rem, 1fr); align-items: center; gap: clamp(1rem, 3vw, 2.4rem); }
-.glass { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; padding: 0; overflow: hidden; border: 0; border-radius: 14px; background: url("/hills.svg") center bottom / cover; color: #fff; box-shadow: 0 0 0 3px var(--shell), 0 0 0 6px var(--maker); }
-.copy-of .glass { border-radius: 10px; }
+.glass { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; padding: 0; overflow: hidden; border: .55rem solid #1b1222; border-radius: 14px; background: #1b1222 center / cover; color: #fff; }
+.glass:hover:not(:disabled) { border-color: #1b1222; }
+.monitor { padding-bottom: 1.7rem; background: linear-gradient(var(--maker) 0 0) center bottom / 26% .45rem no-repeat, linear-gradient(var(--maker) 0 0) center bottom / 7% 1.8rem no-repeat; }
+.copy-of .glass { border-width: .4rem; border-radius: 11px; }
+.copy-of .monitor { padding-bottom: 1.2rem; background-size: 28% .35rem, 8% 1.3rem; }
 .glass:hover:not(:disabled) { filter: brightness(1.06); }
 .glass img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top left; }
-.pc[data-status="off"] .glass { filter: saturate(.35) brightness(.85); }
+.pc[data-status="off"] .glass, .pc[data-status="error"] .glass { filter: saturate(.5) brightness(.55); }
 .about { display: grid; gap: .5rem; min-width: 0; }
 .about h2 { font-size: 1.05rem; overflow-wrap: anywhere; }
 .pc:not(.copy-of) .about h2 { font-size: clamp(1.5rem, 3vw, 2.1rem); letter-spacing: -.02em; }
