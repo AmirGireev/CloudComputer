@@ -23,14 +23,16 @@ npm start
 
 - **Own screens.** Up to 8 people per PC, each with their own desktop, on the same files and programs.
 - **One screen together.** Click someone's screen at the bottom. Two people can type into two windows at the same time.
-- **Try things in a copy.** A copy has all files and programs. Bringing it back shows every changed file and new program, and asks when both sides changed the same lines.
-- **Second monitor.** **Add screen** opens a second window. Drag it to your other monitor and move programs between the two.
+- **Try things in a copy.** A copy has all files and programs. Bringing it back shows every changed file and new program, and asks when both sides changed the same lines. You can decide for each file or for all at once. Settings and logs of programs stay as they are.
+- **More screens.** **Add screen** gives you up to four. Switch between them at the bottom.
+- **Watch and work side by side.** Drag any screen out of the bottom row. It becomes a small live window, or a window of its own for your second monitor.
 - **Phone.** The same link works on a phone, with its own layout and keyboard.
-- **Tools for coding.** VS Code, Node.js, Python and Git are installed, with [ArtCraft](https://getartcraft.com) programs for documents, spreadsheets, slides and PDF files. Java, C and C++, Go, Rust, PHP, Firefox and more are one click away.
+- **Tools for coding.** VS Code, Node.js, Python and Git are installed, with [ArtCraft](https://getartcraft.com) programs for documents, spreadsheets, slides and PDF files. Chrome is installed too. Firefox, Java, C and C++, Go, Rust, PHP and more are one click away.
 - **Files.** Upload and download files or whole folders, or drag them in.
 - **Work without the host.** Under **Invite** the host can allow people to turn a PC on. The host's computer and Cloud-PC still have to run, so there is a setting to start it with Windows.
+- **One PC on several computers.** Give a friend a one-time code, and the PC is on their computer too. Either of you can start it, even when the other computer is off.
 - **Hand it over.** A one-time link moves a whole PC to someone else's Cloud-PC. Or save it as a file and open that somewhere else.
-- **Settings.** The host decides how many people fit in, how much memory and processor each PC may use and how many PCs run at once.
+- **Settings for each PC.** The host decides how many people and screens it has, how much memory and processor it may use, and whether guests may make copies, add programs, invite others or turn it on.
 
 ## Ask an AI
 
@@ -54,6 +56,18 @@ Nobody but your own computer, until you change it under **Invite**.
 
 A shared PC cannot reach your files, your computer or your home network, only the internet. Everyone with the link has full rights inside the shared PC, so send it only to people you trust, and do not sign in to important accounts there. Guests can fill your disk or use your internet connection.
 
+## One PC on several computers
+
+The code from **Use on several computers** works once. It is valid for two days while your Cloud-PC is open. After that both computers find each other on their own.
+
+- The PC runs on one computer at a time. Whoever comes second joins there.
+- Changes are sent every few minutes while both computers are on, and once more when the PC is turned off.
+- If the other computer has changes that yours did not get, Cloud-PC warns you. You can wait, work in a copy or start anyway. When both changed the same file, both versions are kept.
+- Copies and browser logins stay on the computer where they were made. Guests use the link of the computer where the PC is running.
+- You can take it back at any time. Your friend keeps what they already have.
+
+The connection is direct and encrypted, without an account. The computers find each other through the public [HyperDHT](https://github.com/holepunchto/hyperdht) network, which sees their internet addresses but not the content. Some routers do not allow a direct connection. Turn on **The internet** under **Invite** then, and it is used as a detour.
+
 ## How it works
 
 ```
@@ -69,7 +83,7 @@ browser  <-- video, sound, input -->  host (Node.js)  <-->  agent in each PC (Py
 
 `data/` (in the Windows app: `%APPDATA%\Cloud-PC\data`) holds the people and PCs of this computer, including access keys. Never share or commit it. The files inside the PCs are stored by Docker.
 
-VS Code and Chrome run without their own sandbox, because the container around the PC already separates it from your computer.
+Chrome runs with its own sandbox. `image/seccomp.json` allows the one thing it needs for that and otherwise matches the default rules of Docker. VS Code runs without its own sandbox, because the container around the PC already separates it from your computer.
 
 Change the ports with `CLOUDPC_PORT` and `CLOUDPC_HOME_PORT`. Set `CLOUDPC_OPEN=0` to not open the browser.
 
@@ -91,12 +105,12 @@ npm run test:agent
 npm run test:live
 ```
 
-`test:live` needs Docker and the finished setup. It creates its own PCs with two simulated people and deletes them afterwards.
+`test:live` needs Docker and the finished setup. It creates its own PCs with simulated people, runs one PC on two installations and deletes everything afterwards.
 
 ## Limits
 
 - Linux only, Windows programs do not run.
 - No graphics card inside the PC, so 3D games and long HD videos are slow.
-- The PC is only reachable while the host computer is on and Cloud-PC runs.
+- The PC is only reachable while a computer that has it is on and Cloud-PC runs.
 - Everyone who opens VS Code needs about 1 GB of memory.
 - PCs made with an older version keep their programs. New ones can be added with one click.
