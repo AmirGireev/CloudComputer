@@ -142,6 +142,15 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     if (["off", "error"].includes(pcs.state(pc.id).status) && !store.mayStart(person, pc)) throw new Refused(403, `${pc.name} is off. Ask the host to turn it on or to allow you to turn it on.`);
   }
 
+  function forget(other: StoredPerson) {
+    twins.removePerson(other);
+    delete store.state.people[other.id];
+    store.save();
+    helpers.removeKey(other.id);
+    rooms.kick(other.id);
+    rooms.changed();
+  }
+
   function requireMay(person: StoredPerson, pc: StoredPc, what: "copy" | "programs" | "invite", text: string) {
     if (!store.may(person, pc, what)) throw new Refused(403, `The host does not allow guests to ${text} here.`);
   }
@@ -252,12 +261,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
       const other = Object.hasOwn(store.state.people, id) ? store.state.people[id] : undefined;
       if (!other || other.host) throw new Refused(404, "This person is not here.");
       if (method !== "DELETE") throw new Refused(404, "Not found.");
-      twins.removePerson(other);
-      delete store.state.people[id];
-      store.save();
-      helpers.removeKey(id);
-      rooms.kick(id);
-      rooms.changed();
+      forget(other);
       return reply(response, 200, {});
     }
     if (area !== "pcs") throw new Refused(404, "Not found.");
@@ -316,6 +320,23 @@ export function createHost(store = new Store(config.data), canAutostart = false)
       if (method === "DELETE") await twins.removeMember(id, extra);
       return reply(response, 200, {});
     }
+    if (action === "people" && method === "DELETE") {
+      requireHost(person);
+      const other = Object.hasOwn(store.state.people, extra) ? store.state.people[extra]! : undefined;
+      if (!other || other.host || !other.roots.includes(pc.root)) throw new Refused(404, "This person is not here.");
+      const shared = pcs.get(pc.root).twin;
+      if (other.computer && shared?.owner === shared?.me && shared?.members.some((member) => member.key === other.computer)) await twins.removeMember(pc.root, other.computer);
+      other.roots = other.roots.filter((root) => root !== pc.root);
+      other.starts = other.starts?.filter((root) => root !== pc.root);
+      pcs.renewInvite(pc.root);
+      if (!other.roots.length) forget(other);
+      else {
+        store.save();
+        rooms.kick(other.id, pc.root);
+        rooms.changed();
+      }
+      return reply(response, 200, {});
+    }
     if (action === "screens" && method === "DELETE") {
       await rooms.closeScreen(id, Number(extra), person, parts[4] === undefined ? undefined : Number(parts[4]));
       return reply(response, 200, {});
@@ -324,7 +345,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     if (action === "merge" && !owner) requireMay(person, pc, "copy", "bring copies back");
     if (action === "programs" && method === "POST") requireMay(person, pc, "programs", "add programs");
     requireStart(person, pc);
-    if (action === "merge" && pc.parent) requireStart(person, pcs.get(pc.parent));
+    if (action === "saves" && !owner) requireMay(person, pc, "copy", "go back in time");
     if (action === "on" && method === "POST") {
       await pcs.on(id, (await bodyOf(request)).anyway === true && person.host);
       return reply(response, 200, {});
@@ -333,11 +354,29 @@ export function createHost(store = new Store(config.data), canAutostart = false)
       const name = cleanName((await bodyOf(request)).name, `${person.name}'s copy`);
       return reply(response, 200, { id: await pcs.branch(id, name, person.id) });
     }
-    if (action === "merge" && method === "GET") return reply(response, 200, await pcs.planMerge(id));
+    if (action === "merge" && method === "GET") {
+      const goal = requirePc(person, url.searchParams.get("into") ?? pc.parent ?? "");
+      requireStart(person, goal);
+      return reply(response, 200, await pcs.planMerge(id, goal.id));
+    }
     if (action === "merge" && method === "POST") {
       const body = await bodyOf(request);
       const choices = Object.fromEntries(Object.entries(body.choices ?? {}).filter(([, v]) => ["ours", "theirs", "both"].includes(v as string))) as Record<string, MergeChoice>;
       return reply(response, 200, await pcs.applyMerge(id, String(body.id), choices));
+    }
+    if (action === "saves") {
+      const agent = await pcs.on(id);
+      if (extra && !/^\d{1,16}$/.test(extra)) throw new Refused(400, "This moment is no longer saved.");
+      if (method === "GET" && !extra) return reply(response, 200, await agent.call({ op: "saves" }, 600_000));
+      if (method === "GET" && parts[4] === "picture") {
+        const data = await agent.call<string | null>({ op: "picture", save: extra, person: person.id });
+        if (!data) throw new Refused(404, "There is no picture.");
+        response.writeHead(200, { "content-type": "image/jpeg", "cache-control": "private, max-age=86400" }).end(Buffer.from(data, "base64"));
+        return;
+      }
+      if (method === "GET") return reply(response, 200, await agent.call({ op: "preview", save: extra }, 120_000));
+      const label = cleanName((await bodyOf(request)).label, "Saved by hand");
+      if (method === "POST") return reply(response, 200, extra ? await pcs.goBack(id, extra, label) : { id: await agent.call({ op: "save", label }, 600_000) });
     }
     if (action === "programs") {
       const agent = await pcs.on(id);

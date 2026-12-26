@@ -4,6 +4,7 @@ import qrcode from "qrcode-generator";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FileList, MergeChoice, MergeFile, MergePlan, MergeResult, Pc, Sharing } from "../../shared/protocol.ts";
 import { api, errorText } from "./api.ts";
+import { goBack } from "./history.tsx";
 import { live, useLive } from "./live.ts";
 import { Face, Panel, sizeText, useTask } from "./parts.tsx";
 import { picked, useUploads } from "./uploads.tsx";
@@ -199,59 +200,6 @@ export function Files({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   );
 }
 
-const PROGRAMS: [string, string, string[]][] = [
-  ["VS Code", "Write code", ["code"]],
-  ["Node.js", "Run JavaScript and TypeScript", ["nodejs"]],
-  ["Python tools", "Install Python packages for your project", ["python3-pip", "python3-venv"]],
-  ["C and C++", "Compiler, make and debugger", ["build-essential", "gdb"]],
-  ["Java", "Java 21 with compiler", ["default-jdk"]],
-  ["Go", "Go compiler and tools", ["golang"]],
-  ["Rust", "Rust compiler and Cargo", ["rustc", "cargo"]],
-  ["PHP", "PHP and Composer", ["php-cli", "composer"]],
-  ["Chrome", "Google's browser", ["google-chrome-stable"]],
-  ["Firefox", "Mozilla's browser, to test your website", ["firefox-esr"]],
-  ["WordCraft", "Word documents", ["wordcraft"]],
-  ["GridCraft", "Excel spreadsheets", ["gridcraft"]],
-  ["DeckCraft", "PowerPoint slides", ["deckcraft"]],
-  ["PdfCraft", "Read, edit and sign PDF files", ["pdfcraft"]],
-  ["PhotoCraft", "Edit photos", ["photocraft"]],
-  ["LibreOffice", "Another office suite", ["libreoffice-writer", "libreoffice-calc", "libreoffice-impress", "libreoffice-gtk3"]],
-  ["VLC", "Play videos and music", ["vlc"]],
-];
-
-export function Programs({ pc, onClose }: { pc: Pc; onClose: () => void }) {
-  const [installed, setInstalled] = useState<string[]>([]);
-  const [other, setOther] = useState("");
-  const { busy, run } = useTask();
-  const load = useCallback(() => api<string[]>("GET", `pcs/${pc.id}/programs`).then(setInstalled, () => {}), [pc.id]);
-  useEffect(() => void load(), [load]);
-  const install = (name: string, packages: string[]) => run(name, async () => {
-    const { failed } = await api<{ failed: string[] }>("POST", `pcs/${pc.id}/programs`, { packages });
-    await load();
-    if (failed.length) throw new Error(`Could not install ${failed.join(", ")}. Check the name.`);
-    live.toast(`${name} is installed on ${pc.name}`);
-  });
-  return (
-    <Panel title={`Add programs to ${pc.name}`} onClose={onClose}>
-      <ul className="rows">
-        {PROGRAMS.map(([name, about, packages]) => {
-          const done = packages.every((p) => installed.includes(p));
-          return (
-            <li key={name}><span>{name}<small>{about}</small></span>
-              <button type="button" disabled={done || !!busy} onClick={() => void install(name, packages)}>{done ? "Installed" : busy === name ? "Installing" : "Install"}</button>
-            </li>
-          );
-        })}
-      </ul>
-      <form className="copy" onSubmit={(e) => (e.preventDefault(), void install(other.trim(), other.trim().split(/\s+/)).then((ok) => ok && setOther("")))}>
-        <input value={other} onChange={(e) => setOther(e.target.value)} placeholder="Other Debian package, for example blender" aria-label="Other Debian package" />
-        <button type="submit" disabled={!other.trim() || !!busy}>{busy && busy === other.trim() ? "Installing" : "Install"}</button>
-      </form>
-      <p className="quiet">You can also download and install programs yourself inside the PC. It is Linux, so Windows programs do not run.</p>
-    </Panel>
-  );
-}
-
 export function NewBranch({ pc, onClose, onDone }: { pc: Pc; onClose: () => void; onDone: (id: string) => void }) {
   const [name, setName] = useState("");
   const { busy, run } = useTask();
@@ -270,46 +218,62 @@ export function NewBranch({ pc, onClose, onDone }: { pc: Pc; onClose: () => void
 const ACTIONS: Record<MergeFile["action"], string> = { add: "New", change: "Changed", merge: "Both changed it, combined", delete: "Deleted", conflict: "Both changed it" };
 const short = (path: string) => path.replace(/^\/home\/pc\//, "");
 
-export function MergeBranch({ pc, parent, onClose, onDone }: { pc: Pc; parent: Pc; onClose: () => void; onDone: () => void }) {
+export function Merge({ pc, family, onClose, onDone }: { pc: Pc; family: Pc[]; onClose: () => void; onDone: (into: Pc) => void }) {
+  const [from, setFrom] = useState(pc.id);
+  const [into, setInto] = useState(pc.parent ?? family.find((p) => p.parent === pc.id)?.id ?? family.find((p) => p.id !== pc.id)!.id);
   const [plan, setPlan] = useState<MergePlan | null>(null);
   const [problem, setProblem] = useState("");
   const [choices, setChoices] = useState<Record<string, MergeChoice>>({});
   const { busy, run } = useTask();
+  const newest = useRef(0);
   const compare = useCallback(() => {
+    const number = ++newest.current;
     setPlan(null);
     setProblem("");
-    api<MergePlan>("GET", `pcs/${pc.id}/merge`).then(setPlan, (e) => setProblem(errorText(e)));
-  }, [pc.id]);
+    setChoices({});
+    api<MergePlan>("GET", `pcs/${from}/merge?into=${into}`).then((found) => number === newest.current && setPlan(found), (e) => number === newest.current && setProblem(errorText(e)));
+  }, [from, into]);
   useEffect(compare, [compare]);
 
+  const source = family.find((p) => p.id === from) ?? pc, target = family.find((p) => p.id === into) ?? pc;
   const conflicts = plan?.files.filter((f) => f.action === "conflict") ?? [];
   const clear = plan?.files.filter((f) => f.action !== "conflict") ?? [];
   const open = conflicts.filter((f) => !choices[f.path]).length;
   const nothing = plan && !plan.files.length && !plan.programs.length;
   const all = (side: MergeChoice) => setChoices(Object.fromEntries(conflicts.map((f) => [f.path, side !== "both" ? side : f.oursGone ? "theirs" : f.theirsGone ? "ours" : "both"])));
-  const main = parent.parent ? "the original" : "the main PC";
+  const pick = (next: string, other: string, set: (id: string) => void, swap: (id: string) => void) => {
+    if (next === other) swap(next === from ? into : from);
+    set(next);
+  };
+  const names = family.map((p) => <option key={p.id} value={p.id}>{p.name}{p.parent ? "" : " (main PC)"}</option>);
   const merge = () => run("merge", async () => {
-    const { counts, skipped, installed, failed } = await api<MergeResult>("POST", `pcs/${pc.id}/merge`, { id: plan!.id, choices });
+    const { counts, skipped, installed, failed, undo } = await api<MergeResult>("POST", `pcs/${from}/merge`, { id: plan!.id, choices });
     const files = Object.values(counts).reduce((a, b) => a + b, 0);
-    live.toast(`Brought ${count(files, "file")}${installed.length ? ` and ${count(installed.length, "package")}` : ""} back to ${parent.name}`);
-    if (failed.length) live.toast(`Could not install in ${parent.name}: ${failed.join(", ")}`, "problem");
-    if (skipped.length) live.toast(`Could not bring back ${skipped.map(short).join(", ")}`, "problem");
-    onDone();
+    live.toast(`Merged ${count(files, "file")}${installed.length ? ` and ${count(installed.length, "package")}` : ""} into ${target.name}`, "info", undo ? {
+      label: "Undo", run: () => void goBack(target, { id: undo, at: Number(undo) }).catch((e) => live.toast(errorText(e), "problem")),
+    } : undefined);
+    if (failed.length) live.toast(`Could not install in ${target.name}: ${failed.join(", ")}`, "problem");
+    if (skipped.length) live.toast(`Could not merge ${skipped.map(short).join(", ")}`, "problem");
+    onDone(target);
   });
 
   return (
-    <Panel title="Bring changes back" onClose={onClose} wide>
-      <p>From the copy <strong>{pc.name}</strong> into {main} <strong>{parent.name}</strong>.</p>
+    <Panel title="Merge" onClose={onClose} wide>
+      <div className="pair">
+        <label>Take the changes from<select value={from} disabled={!!busy} onChange={(e) => pick(e.target.value, into, setFrom, setInto)}>{names}</select></label>
+        <label>Put them into<select value={into} disabled={!!busy} onChange={(e) => pick(e.target.value, from, setInto, setFrom)}>{names}</select></label>
+      </div>
+      <p className="quiet">{source.name} stays as it is. {target.name} is saved first, so you can undo the merge at any time in History.</p>
       {!plan && !problem && <p className="quiet" role="status"><span className="working" /> Comparing both PCs</p>}
       {problem && <p className="warn">{problem}</p>}
-      {nothing && <p>Both PCs have the same files and programs. There is nothing to bring back.</p>}
+      {nothing && <p>{target.name} already has everything from {source.name}. There is nothing to merge.</p>}
       {conflicts.length > 0 && (
         <fieldset>
           <legend>{count(conflicts.length, "file was", "files were")} changed on both sides</legend>
           <div className="actions">
             <button type="button" onClick={() => all("both")}>Keep both for all</button>
-            <button type="button" onClick={() => all("ours")}>Keep all from {main}</button>
-            <button type="button" onClick={() => all("theirs")}>Keep all from the copy</button>
+            <button type="button" onClick={() => all("ours")}>Keep all from {target.name}</button>
+            <button type="button" onClick={() => all("theirs")}>Keep all from {source.name}</button>
           </div>
           <small>You can still change single files below.</small>
         </fieldset>
@@ -318,7 +282,7 @@ export function MergeBranch({ pc, parent, onClose, onDone }: { pc: Pc; parent: P
         <fieldset key={file.path} className="conflict">
           <legend>{short(file.path)}</legend>
           <div className="sides">
-            {([["ours", main, file.ours, file.oursGone], ["theirs", "the copy", file.theirs, file.theirsGone]] as const).map(([side, name, text, gone]) => (
+            {([["ours", target.name, file.ours, file.oursGone], ["theirs", source.name, file.theirs, file.theirsGone]] as const).map(([side, name, text, gone]) => (
               <label key={side} data-chosen={choices[file.path] === side}>
                 <span><input type="radio" name={file.path} checked={choices[file.path] === side} onChange={() => setChoices({ ...choices, [file.path]: side })} />Use the one from {name}</span>
                 <pre>{gone ? "Deleted here" : text ?? "No preview for this kind of file"}</pre>
@@ -336,13 +300,13 @@ export function MergeBranch({ pc, parent, onClose, onDone }: { pc: Pc; parent: P
       )}
       {!!plan?.programs.length && (
         <details open={plan.programs.length <= 8}>
-          <summary>{count(plan.programs.length, "package")} to install in {parent.name}</summary>
+          <summary>{count(plan.programs.length, "package")} to install in {target.name}</summary>
           <p className="quiet">{plan.programs.join(", ")}</p>
         </details>
       )}
       <footer>
         <button type="button" onClick={compare} disabled={!plan || !!busy}><RefreshCw />Compare again</button>
-        <button type="button" className="main" disabled={!plan || !!nothing || open > 0 || !!busy} onClick={() => void merge()}>{busy ? "Bringing changes back" : open ? `Choose ${count(open, "file")} first` : "Bring changes back"}</button>
+        <button type="button" className="main" disabled={!plan || !!nothing || open > 0 || !!busy} onClick={() => void merge()}>{busy ? "Merging" : open ? `Choose ${count(open, "file")} first` : `Merge into ${target.name}`}</button>
       </footer>
     </Panel>
   );

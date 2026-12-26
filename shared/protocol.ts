@@ -18,6 +18,7 @@ export interface Part {
   part: number;
   width: number;
   height: number;
+  watchOnly?: boolean;
 }
 
 export interface ScreenInfo {
@@ -25,7 +26,6 @@ export interface ScreenInfo {
   person: string;
   parts: Part[];
   phone: boolean;
-  watchOnly: boolean;
 }
 
 export interface Rules {
@@ -103,6 +103,25 @@ export interface MergeResult {
   skipped: string[];
   installed: string[];
   failed: string[];
+  undo: string | null;
+}
+
+export interface Saved {
+  id: string;
+  at: number;
+  label: string;
+  kind: "auto" | "own" | "merge" | "back";
+  count?: number;
+  names?: string[];
+  added?: string[];
+  packages?: number;
+}
+
+export interface SavedChanges {
+  count: number;
+  files: { path: string; how: "comes back" | "goes away" | "changes" }[];
+  removes: string[];
+  installs: string[];
 }
 
 export interface FileList {
@@ -149,7 +168,8 @@ export type ToServer =
   | { t: "key"; sym: number; down: boolean }
   | { t: "paste"; text: string }
   | { t: "keyframe" }
-  | { t: "watchOnly"; on: boolean };
+  | { t: "menu" }
+  | { t: "watchOnly"; on: boolean; part?: number };
 
 export type ToClient =
   | { t: "state"; me: string; people: Person[]; pcs: Pc[]; invites: Record<string, string>; sharing: Sharing | null; settings: HostSettings | null; helper: Helper | null }

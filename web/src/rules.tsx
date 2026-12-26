@@ -1,8 +1,9 @@
 // Holds the settings of the app and the settings of a single PC.
+import { UserMinus } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import type { HostSettings, Pc, Rules } from "../../shared/protocol.ts";
+import type { HostSettings, Pc, Person, Rules } from "../../shared/protocol.ts";
 import { api } from "./api.ts";
-import { useLive } from "./live.ts";
+import { live, useLive } from "./live.ts";
 import { Face, Panel, useTask } from "./parts.tsx";
 
 interface SliderProps {
@@ -36,7 +37,12 @@ export function PcSettings({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   const guests = state!.people.filter((p) => !p.host && !p.id.startsWith("ai-") && p.uses.includes(root.id));
   const [draft, setDraft] = useState<Rules>(root.rules);
   const [starts, setStarts] = useState(() => guests.filter((p) => p.starts.includes(root.id)).map((p) => p.id));
+  const [leaving, setLeaving] = useState("");
   const { busy, run } = useTask();
+  const remove = (person: Person) => run("remove", () => api("DELETE", `pcs/${root.id}/people/${person.id}`)).then((ok) => {
+    setLeaving("");
+    if (ok) live.toast(`${person.name} was removed from ${root.name}. Its old invitation link no longer works.`);
+  });
   const set = <K extends keyof Rules>(name: K) => (value: Rules[K]) => setDraft({ ...draft, [name]: value });
   const save = () => run("save", () => api("PATCH", `pcs/${root.id}/rules`, { ...draft, starts })).then((ok) => ok && onClose());
   return (
@@ -61,6 +67,21 @@ export function PcSettings({ pc, onClose }: { pc: Pc; onClose: () => void }) {
             </ul>
           </fieldset>
         )}
+        <fieldset>
+          <legend>People in this PC</legend>
+          {guests.length ? (
+            <ul className="rows compact">
+              {guests.map((p) => (
+                <li key={p.id}><Face person={p} /><span>{p.name}<small>{leaving === p.id ? "Loses access now. Everyone else keeps it." : p.online ? "Here now" : "Not here"}</small></span>
+                  {leaving === p.id ? (<>
+                    <button type="button" onClick={() => setLeaving("")}>Keep</button>
+                    <button type="button" className="danger" disabled={!!busy} onClick={() => void remove(p)}>Remove</button>
+                  </>) : <button type="button" onClick={() => setLeaving(p.id)}><UserMinus />Remove</button>}
+                </li>
+              ))}
+            </ul>
+          ) : <p className="quiet">Nobody else has joined yet. Invite people from inside the PC.</p>}
+        </fieldset>
         <p className="quiet">This also applies to its copies. Less memory takes effect the next time the PC is turned on, everything else right away.</p>
         <footer><button type="submit" className="main" disabled={!!busy}>Save settings</button></footer>
       </form>

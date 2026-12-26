@@ -105,7 +105,7 @@ export class Rooms implements Desk {
   }
 
   private opened(info: ScreenInfo): OpenScreen {
-    return { ...info, parts: info.parts.map(fresh), watchOnly: false, sound: false };
+    return { ...info, parts: info.parts.map(fresh), sound: false };
   }
 
   private viewers(pc: string, screen: number) {
@@ -303,23 +303,27 @@ export class Rooms implements Desk {
       return this.askKey(pc, number, part);
     }
     if (m.t === "watchOnly") {
-      if (own) screen.watchOnly = m.on === true;
+      const chosen = partOf(screen, m.part ?? part);
+      if (own && chosen) chosen.watchOnly = m.on === true;
       return this.changed();
     }
     if (m.t === "size") {
       if (own && !client.side) agent.send({ op: "resize", screen: number, part, width: clamp(m.width, 320, 3840), height: clamp(m.height, 320, 2160) });
       return;
     }
-    const allowed = own || !screen.watchOnly;
+    const locked = own ? [] : screen.parts.filter((known) => known.watchOnly).map((known) => known.part);
+    const allowed = !locked.includes(part);
     if (m.t === "pointer") {
       const there = m.part ?? part, size = partOf(screen, there);
       if (!size) return;
       const x = clamp(m.x, 0, size.width - 1), y = clamp(m.y, 0, size.height - 1), buttons = clamp(m.buttons, 0, 127);
       this.pointers.set(client.person.id, { person: client.person.id, x, y, down: (buttons & 7) > 0, place: `${pc}/${number}`, part: there });
       this.movedAt.add(`${pc}/${number}`);
-      if (allowed) agent.send({ op: "pointer", screen: number, who: client.person.id, part: there, x, y, buttons });
+      if (!locked.includes(there)) agent.send({ op: "pointer", screen: number, who: client.person.id, part: there, x, y, buttons });
     } else if (allowed && m.t === "key") {
-      agent.send({ op: "key", screen: number, who: client.person.id, sym: clamp(m.sym, 0, 0xffffffff), down: m.down === true });
+      agent.send({ op: "key", screen: number, who: client.person.id, sym: clamp(m.sym, 0, 0xffffffff), down: m.down === true, locked });
+    } else if (allowed && m.t === "menu") {
+      void agent.call({ op: "menu", screen: number, part }).catch(() => {});
     } else if (allowed && m.t === "paste" && typeof m.text === "string" && m.text.length < 500_000) {
       void agent.call({ op: "paste", screen: number, text: m.text }).catch(() => {});
     }
@@ -358,9 +362,10 @@ export class Rooms implements Desk {
     await this.pcs.state(pc).agent?.call({ op: "close", screen: number });
   }
 
-  kick(person: string) {
-    for (const client of this.clients) if (client.person.id === person) client.ws.close(4001, "removed");
+  kick(person: string, root?: string) {
+    for (const client of this.clients) if (client.person.id === person) root ? client.ws.close(1012, "changed") : client.ws.close(4001, "removed");
     for (const [pc, open] of this.screens) {
+      if (root && this.store.state.pcs[pc]?.root !== root) continue;
       for (const [number, screen] of open) if (screen.person === person || screen.person === helperOf(person)) void this.endScreen(pc, number).catch(() => {});
     }
   }
@@ -433,8 +438,8 @@ export class Rooms implements Desk {
     for (const p of people.filter((p) => pcsUse(this.screens, helperOf(p.id)))) people.push({ ...p, id: helperOf(p.id), name: `AI for ${p.name}`, host: false, online: false, at: null });
     const pcs = visible.map((pc): Pc => {
       const live = this.pcs.state(pc.id);
-      const screens = [...(this.screens.get(pc.id)?.values() ?? [])].map(({ screen, person: owner, parts, phone, watchOnly }): ScreenInfo => (
-        { screen, person: owner, phone, watchOnly, parts: parts.map(({ part, width, height }) => ({ part, width, height })) }));
+      const screens = [...(this.screens.get(pc.id)?.values() ?? [])].map(({ screen, person: owner, parts, phone }): ScreenInfo => (
+        { screen, person: owner, phone, parts: parts.map(({ part, width, height, watchOnly }) => ({ part, width, height, watchOnly: watchOnly === true })) }));
       const may = {
         start: this.store.mayStart(person, pc), stop: this.mayStop(person, pc), copy: this.store.may(person, pc, "copy"),
         programs: this.store.may(person, pc, "programs"), invite: this.store.may(person, pc, "invite"),

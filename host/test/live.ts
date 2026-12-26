@@ -29,7 +29,7 @@ const ann = new Guest(), ben = new Guest(), stranger = new Guest();
 const windowAt = (pc: string, screen: number, name: string, x: number, file: string) =>
   inside(pc, `cd ~ && DISPLAY=:${screen} XAUTHORITY=$(ls -t /tmp/.cloudpc*/auth 2>/dev/null | head -1) nohup xfce4-terminal --disable-server --title=${name} --geometry=50x20+${x}+60 -x sh -c 'cat > ${file}' >/dev/null 2>&1 &`);
 const other = createHost(new Store(join(data, "other")));
-let pc = "", branch = "", opened = "", taken = "";
+let pc = "", branch = "", second = "", opened = "", taken = "";
 
 try {
   await new Promise<void>((done) => host.server.listen(port, "127.0.0.1", done));
@@ -90,7 +90,7 @@ try {
     });
     await step("watch only blocks typing", async () => {
       ann.send({ t: "watchOnly", on: true });
-      await until("the setting", () => ben.state.pcs[0].screens.find((s: any) => s.screen === annScreen).watchOnly);
+      await until("the setting", () => ben.state.pcs[0].screens.find((s: any) => s.screen === annScreen).parts[0].watchOnly);
       await ben.type("blocked\n", 5);
       await wait(400);
       assert.doesNotMatch(inside(pc, "cat ~/one.txt ~/two.txt"), /blocked/);
@@ -199,6 +199,28 @@ E`);
       await third.type("over here\n");
       await until("the text", () => inside(pc, "cat ~/wide.txt") === "over here\n", 4000);
       await ben.view(pc, annScreen, 2);
+      const lock = async (on: boolean) => {
+        ann.send({ t: "watchOnly", on, part: 2 });
+        await until("the setting", () => {
+          const parts = ben.state.pcs[0].screens.find((s: any) => s.screen === annScreen).parts;
+          return parts[2].watchOnly === on && !parts[0].watchOnly;
+        });
+      };
+      await lock(true);
+      await ben.type("no\n", 20);
+      await ben.view(pc, annScreen, 0);
+      await ben.type("sneaky\n", 20);
+      ben.send({ t: "pointer", x: 300, y: 300, buttons: 0 });
+      await until("the pointer on the open screen", () => inside(pc, `${x} xdotool getmouselocation 2>/dev/null || python3 -c "from Xlib import display; p=display.Display(':${annScreen}').screen().root.query_pointer(); print(f'x:{p.root_x} y:{p.root_y}')"`).startsWith("x:300 y:300"), 4000);
+      ben.send({ t: "pointer", x: 200, y: 200, buttons: 0, part: 2 });
+      await wait(400);
+      assert.equal(inside(pc, "cat ~/wide.txt"), "over here\n");
+      await lock(false);
+      await ben.view(pc, annScreen, 2);
+      ben.click(400, 250);
+      await wait(200);
+      await ben.type("allowed\n", 40);
+      await until("the allowed text", () => inside(pc, "cat ~/wide.txt") === "over here\nallowed\n", 4000);
       float.send({ t: "codec", codec: "h264" });
       float.send({ t: "view", pc, screen: annScreen, part: 2, side: true });
       await float.arrive();
@@ -282,11 +304,41 @@ E`);
       assert.deepEqual(done.failed, []);
       assert.equal(inside(pc, "sed -n '3p;28p' ~/both.txt; cat ~/only.txt ~/new/a.txt ~/clash.txt; ls ~ | grep clash; test -e ~/gone.txt || echo gone; test -e /usr/games/sl && echo sl"), "branch\nmain\nbranch\nhi\nmain\nclash (Try).txt\nclash.txt\ngone\nsl\n");
     });
+    const mixed = "sed -n '3p;28p' ~/both.txt; cat ~/only.txt ~/clash.txt; ls ~ | grep clash; test -e ~/gone.txt && echo there; test -e ~/new && echo new; test -e /usr/games/sl && echo sl; true";
+    await step("undo the merge, then undo the undo", async () => {
+      const merged = inside(pc, mixed), saves = await ben.api("GET", `pcs/${pc}/saves`);
+      const before = saves.find((save: any) => save.kind === "merge");
+      assert.equal(before.label, "Before merging Try");
+      const seen = await ben.api("GET", `pcs/${pc}/saves/${before.id}`);
+      assert.deepEqual([seen.removes, seen.installs], [["sl"], []]);
+      const done = await ben.api("POST", `pcs/${pc}/saves/${before.id}`, { label: "before" });
+      assert.deepEqual([done.failed, done.programs], [[], []]);
+      assert.equal(inside(pc, mixed), "3\nmain\nold\nmain\nclash.txt\nthere\n");
+      assert.equal((await ben.api("GET", `pcs/${branch}/merge`)).files.length, 5);
+      const again = (await ben.api("GET", `pcs/${pc}/saves`)).find((save: any) => save.label === "Before going back to before");
+      await ben.api("POST", `pcs/${pc}/saves/${again.id}`, { label: "merged" });
+      assert.equal(inside(pc, mixed), merged);
+    });
     await step("a second comparison finds only what changed since", async () => {
       inside(branch, "echo branch2 > ~/only.txt; rm -r ~/new");
       const again = await ben.api("GET", `pcs/${branch}/merge`);
       assert.deepEqual(again.files.map((f: any) => `${f.path} ${f.action}`), ["/home/pc/new/a.txt delete", "/home/pc/only.txt change"], JSON.stringify(again.files));
       assert.deepEqual(again.programs, []);
+    });
+    await step("merge two copies with each other", async () => {
+      second = (await ben.api("POST", `pcs/${pc}/branch`, { name: "Other" })).id;
+      inside(second, "echo other > ~/other.txt");
+      const there = await ben.api("GET", `pcs/${branch}/merge?into=${second}`);
+      assert.deepEqual(there.files.map((f: any) => `${f.path} ${f.action}`), ["/home/pc/new/a.txt delete", "/home/pc/only.txt change"], JSON.stringify(there.files));
+      const { undo } = await ben.api("POST", `pcs/${branch}/merge`, { id: there.id, choices: {} });
+      assert.match(undo, /^\d+$/);
+      assert.equal(inside(second, "cat ~/only.txt ~/other.txt"), "branch2\nother\n");
+      const back = await ben.api("GET", `pcs/${second}/merge?into=${branch}`);
+      assert.ok(back.files.some((f: any) => f.path === "/home/pc/other.txt" && f.action === "add"), JSON.stringify(back.files));
+      assert.ok(!back.files.some((f: any) => f.path === "/home/pc/only.txt"), JSON.stringify(back.files));
+      assert.equal((await ben.request("GET", `/api/pcs/${branch}/merge?into=${branch}`)).status, 409);
+      await ben.api("DELETE", `pcs/${second}`);
+      second = "";
     });
     await step("turn off and on again keeps files", async () => {
       await ann.api("POST", `pcs/${branch}/off`);
@@ -416,7 +468,7 @@ E`);
 } finally {
   console.log(times);
   if (taken) await other.pcs.remove(taken).catch((problem) => console.log(problem.message));
-  for (const id of [branch, opened, pc].filter(Boolean)) await host.pcs.remove(id).catch((problem) => console.log(problem.message));
+  for (const id of [branch, second, opened, pc].filter(Boolean)) await host.pcs.remove(id).catch((problem) => console.log(problem.message));
   rmSync(data, { recursive: true, force: true });
   process.exit();
 }

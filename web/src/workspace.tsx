@@ -1,16 +1,18 @@
 // Puts the shared screen, the other screens and all actions on one page.
-import { ArrowLeft, Bot, FolderOpen, GitBranch, GitMerge, Keyboard, LayoutGrid, Maximize, MonitorPlay, Package, Settings, UserPlus, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeft, Bot, ChevronDown, ChevronUp, FolderOpen, GitBranch, GitMerge, History as HistoryIcon, Keyboard, LayoutGrid, Maximize, MonitorPlay, Package, Settings, UserPlus, Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { AskAi, StopAi } from "./ai.tsx";
+import { History } from "./history.tsx";
 import { live, useLive } from "./live.ts";
-import { Files, Invite, MergeBranch, NewBranch, Programs } from "./panels.tsx";
+import { Files, Invite, Merge, NewBranch } from "./panels.tsx";
+import { Programs } from "./programs.tsx";
 import { Panel, Scene } from "./parts.tsx";
 import { PcSettings } from "./rules.tsx";
 import { FloatWindow, openWindow, Screens, useFloats, type Pulled } from "./screens.tsx";
 import { isPhone, Stage, type Target } from "./stage.tsx";
 import { useUploads, type Item } from "./uploads.tsx";
 
-type Open = "" | "invite" | "files" | "programs" | "branch" | "merge" | "screens" | "more" | "ai" | "rules";
+type Open = "" | "invite" | "files" | "programs" | "branch" | "merge" | "history" | "screens" | "more" | "ai" | "rules";
 
 export function Workspace({ id, go }: { id: string; go: (path: string) => void }) {
   const { state } = useLive();
@@ -21,6 +23,7 @@ export function Workspace({ id, go }: { id: string; go: (path: string) => void }
   const [volume, setVolume] = useState(0);
   const [typing, setTyping] = useState(false);
   const [lost, setLost] = useState("");
+  const [folded, setFolded] = useState(() => localStorage.getItem("folded") === "yes");
   const [attempt, setAttempt] = useState(0);
   const phone = isPhone();
   const pc = state?.pcs.find((p) => p.id === target.pc);
@@ -46,9 +49,15 @@ export function Workspace({ id, go }: { id: string; go: (path: string) => void }
     return () => void (document.title = "Cloud-PC");
   }, [pc?.name]);
 
+  useEffect(() => () => void (document.fullscreenElement && document.exitFullscreen().catch(() => {})), []);
+
+  const shown = useRef({ target, at, lost });
+  shown.current = { target, at, lost };
   const visit = useCallback((next: Target) => {
+    const now = shown.current;
     setLost("");
     setOpen("");
+    if (now.at && !now.lost && next.pc === now.target.pc && next.screen === now.target.screen && (next.part ?? now.at.part) === now.at.part) return document.querySelector<HTMLElement>(".frame .stage")?.focus();
     setAt(null);
     setTarget(next);
     if (next.pc !== id) go(`/pc/${next.pc}`);
@@ -73,8 +82,12 @@ export function Workspace({ id, go }: { id: string; go: (path: string) => void }
   const locked = !pc.may.start && (pc.status === "off" || pc.status === "error");
   const own = !screen || screen.person === me.id;
   const family = state.pcs.filter((p) => p.root === pc.root).sort((a, b) => a.createdAt - b.createdAt);
-  const parent = family.find((p) => p.id === pc.parent);
+  const part = screen?.parts.find((p) => p.part === at?.part);
   const close = () => setOpen("");
+  const fold = () => {
+    localStorage.setItem("folded", folded ? "no" : "yes");
+    setFolded(!folded);
+  };
 
   const several = (screen?.parts.length ?? 0) > 1 ? ` ${screen!.parts.findIndex((p) => p.part === at?.part) + 1}` : "";
   const toWindow = (pulled: Pulled, place?: { screenX: number; screenY: number }) => {
@@ -93,7 +106,8 @@ export function Workspace({ id, go }: { id: string; go: (path: string) => void }
     <>
       <Tool icon={<Bot />} text="Ask AI" onClick={() => setOpen("ai")} />
       {pc.may.copy && <Tool icon={<GitBranch />} text="Try in a copy" onClick={() => setOpen("branch")} />}
-      {parent && mayBring && <Tool icon={<GitMerge />} text="Bring back" onClick={() => setOpen("merge")} />}
+      {family.length > 1 && mayBring && <Tool icon={<GitMerge />} text="Merge" onClick={() => setOpen("merge")} />}
+      {mayBring && <Tool icon={<HistoryIcon />} text="History" onClick={() => setOpen("history")} />}
       <Tool icon={<FolderOpen />} text="Files" onClick={() => setOpen("files")} />
       {pc.may.programs && <Tool icon={<Package />} text="Add programs" onClick={() => setOpen("programs")} />}
       {pc.may.invite && <Tool icon={<UserPlus />} text="Invite" onClick={() => setOpen("invite")} />}
@@ -103,18 +117,22 @@ export function Workspace({ id, go }: { id: string; go: (path: string) => void }
   );
 
   return (
-    <div className="workspace" style={{ "--owner": owner?.color ?? me.color } as CSSProperties} data-phone={phone} data-typing={typing}>
+    <div className="workspace" style={{ "--owner": owner?.color ?? me.color } as CSSProperties} data-phone={phone} data-typing={typing} data-folded={folded && !phone}>
       <div className="frame">
         <div className="tab">
-          <button type="button" className="icon" aria-label="All PCs" onClick={() => go("/")}><ArrowLeft /></button>
-          <strong>{pc.name}</strong>
-          <span>{own ? "Your screen" : `${owner?.name ?? "Someone"}'s screen`}{several}{screen?.watchOnly && !own ? ", watching only" : ""}</span>
+          <div className="side">
+            <button type="button" className="icon" aria-label="All PCs" title="All PCs" onClick={() => go("/")}><ArrowLeft /></button>
+            {screen && (own || !part?.watchOnly) && <button type="button" className="icon" aria-label="Programs and search" title="Programs and search" onClick={() => (live.send({ t: "menu" }), document.querySelector<HTMLElement>(".frame .stage")?.focus())}><LayoutGrid /></button>}
+          </div>
+          <p className="middle"><strong>{pc.name}</strong><span>{own ? "Your screen" : `${owner?.name ?? "Someone"}'s screen`}{several}{part?.watchOnly && !own ? ", watching only" : ""}</span></p>
+          <div className="side end">
           {pc.note && <span className="note" role="status"><span className="working" />{pc.note}</span>}
           {state.helper?.status === "working" && <StopAi helper={state.helper} />}
           {own && screen && !phone && (
-            <label className="switch"><input type="checkbox" checked={screen.watchOnly} onChange={(e) => live.send({ t: "watchOnly", on: e.target.checked })} />Others can only watch</label>
+            <label className="switch"><input type="checkbox" checked={part?.watchOnly === true} onChange={(e) => live.send({ t: "watchOnly", on: e.target.checked })} />Others can only watch</label>
           )}
           {!own && <button type="button" className="small" onClick={() => visit({ pc: pc.id, screen: null })}>Back to my screen</button>}
+          </div>
         </div>
         {lost ? (
           <div className="stage"><div className="veil solid">
@@ -129,13 +147,14 @@ export function Workspace({ id, go }: { id: string; go: (path: string) => void }
             <Tool icon={<MonitorPlay />} text="Screens" onClick={() => setOpen("screens")} />
             <Tool icon={<Keyboard />} text="Keyboard" pressed={typing} onClick={() => setTyping(!typing)} />
             <Tool icon={<FolderOpen />} text="Files" onClick={() => setOpen("files")} />
-            {(parent ? mayBring : pc.may.copy) && <Tool icon={parent ? <GitMerge /> : <GitBranch />} text={parent ? "Bring back" : "Copy"} onClick={() => setOpen(parent ? "merge" : "branch")} />}
+            {(pc.parent ? mayBring : pc.may.copy) && <Tool icon={pc.parent ? <GitMerge /> : <GitBranch />} text={pc.parent ? "Merge" : "Copy"} onClick={() => setOpen(pc.parent ? "merge" : "branch")} />}
             <Tool icon={<LayoutGrid />} text="More" onClick={() => setOpen("more")} />
           </>
         ) : (
           <>
-            {screens}
-            <div className="tools">{tools}<Tool icon={<Maximize />} text="Full screen" onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())} /></div>
+            <button type="button" className="fold" aria-expanded={!folded} aria-label={folded ? "Show screens and tools" : "Hide screens and tools"} title={folded ? "Show screens and tools" : "Hide screens and tools"} onClick={fold}>{folded ? <ChevronUp /> : <ChevronDown />}</button>
+            {!folded && screens}
+            {!folded && <div className="tools">{tools}<Tool icon={<Maximize />} text="Full screen" onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())} /></div>}
           </>
         )}
       </nav>
@@ -150,7 +169,8 @@ export function Workspace({ id, go }: { id: string; go: (path: string) => void }
       {open === "files" && <Files pc={pc} onClose={close} />}
       {open === "programs" && <Programs pc={pc} onClose={close} />}
       {open === "branch" && <NewBranch pc={pc} onClose={close} onDone={(next) => visit({ pc: next, screen: null })} />}
-      {open === "merge" && parent && <MergeBranch pc={pc} parent={parent} onClose={close} onDone={() => visit({ pc: parent.id, screen: null })} />}
+      {open === "merge" && family.length > 1 && <Merge pc={pc} family={family} onClose={close} onDone={(into) => visit({ pc: into.id, screen: null })} />}
+      {open === "history" && <History pc={pc} onClose={close} />}
     </div>
   );
 }
