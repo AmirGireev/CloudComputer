@@ -8,6 +8,8 @@ How to start Cloud-PC, everything it can do and how it works. The short version 
 
 Close the window and the PCs keep running. Open or quit Cloud-PC with its symbol next to the clock.
 
+**Updates:** when a newer version exists, the start page shows it. Click **Update** and the app downloads it, closes for a moment and opens again. PCs that are on are turned off for it, after asking you.
+
 **From the source, on any system:** you need Docker and [Node.js](https://nodejs.org) 24 or newer. The page opens in your browser. On Windows, `start.cmd` does both steps.
 
 ```
@@ -23,9 +25,10 @@ npm start
 - **Go back in time.** The PC saves itself every 5 minutes when something changed. **History** shows the moments with a picture and what would change. Going back can be undone as well.
 - **More screens.** **Add screen** gives you up to four. They lie on one pile at the bottom, point at it to choose. **Others can only watch** counts for one screen at a time. The whole row can be folded away.
 - **Your own computer as a screen.** **My own PC** shows your real computer, or one window of it, to the others on the PC. At first they only watch. From the Windows app you can let single people use your mouse and keyboard, and one click ends it. Everyone's pointer is visible on it. In a normal browser others can only watch.
-- **A Windows PC as a Cloud-PC.** In the Windows app, **New PC** also offers **This Windows PC**. Friends join it by link, without Docker, Linux or extra memory. It has no copies, no history and no separate screens.
+- **Picture quality.** **Low** is a smaller picture with 30 pictures a second, for a slow line or a busy computer. **Normal** is what most people need. **High** is the sharpest. The host sets it for each Linux PC under **Settings**. For your own computer you choose it where you show it, there **High** means Full HD with 60 pictures a second and about 11 Mbit/s of upload for each viewer, instead of 6.
+- **A Windows PC as a Cloud-PC.** In the Windows app, **New PC** also offers **This Windows PC**. Friends join it by link, without Docker, Linux or extra memory. Docker can stay closed the whole time. It has no copies, no history and no separate screens.
 - **Watch and work side by side.** Drag any screen out of the bottom row. It becomes a small live window, or a window of its own for your second monitor.
-- **Phone.** The same link works on a phone, with its own layout and keyboard.
+- **Phone.** The same link works on a phone, with its own layout and keyboard. **Full screen** under **More** hides all bars, the small arrow on the left brings them back. Hold your finger still for a right click.
 - **Tools for coding.** VS Code, Node.js, Python, Git, the GitHub command line and SSH are installed, with [ArtCraft](https://getartcraft.com) programs for documents, spreadsheets, slides and PDF files. Chrome, VLC and a program for ZIP, RAR and 7z are installed too. Firefox, Java, C and C++, Go, Rust, PHP and more are one click away, and so are the apps of Claude and ChatGPT. Gemini has no Linux app, so it opens in a Chrome window of its own.
 - **Your own dock.** Right click a program to pin it or to take it off the dock, and drag the icons into your order. A right click on the clock moves the dock to another side or changes its size, and its small arrow folds it away.
 - **Find everything.** The magnifying glass at the bottom searches all installed programs and your files.
@@ -54,7 +57,7 @@ Nobody but your own computer, until you change it under **Invite**.
 | --- | --- | --- |
 | Off | This computer | |
 | My home network | Devices on the same Wi-Fi with the link | Plain http, so no sound and a simpler picture |
-| The internet | Anyone with the link | Temporary Cloudflare address, starts only when you turn it on |
+| The internet | Anyone with the link | Temporary Cloudflare address, starts only when you turn it on. The Windows app needs no Docker for it |
 
 A shared PC cannot reach your files, your computer or your home network, only the internet. The one exception is **My own PC**: whoever you allow to control your whole screen there can do what you can do on it, until you stop. Everyone with the link has full rights inside the shared PC, so send it only to people you trust, and do not sign in to important accounts there. Guests can fill your disk or use your internet connection.
 
@@ -99,7 +102,7 @@ npm run app
 npm run installer
 ```
 
-`app` starts it from the source, `installer` writes `release/Cloud-PC-Setup.exe`. The installer is not signed, so Windows warns before it runs.
+`app` starts it from the source, `installer` writes `release/Cloud-PC-Setup.exe`. It first downloads [cloudflared](https://github.com/cloudflare/cloudflared), the program for the internet link, and checks that it is the expected file. For the update in the app, a release needs `latest.yml` next to the installer. The installer is not signed, so Windows warns before it runs.
 
 ## Tests
 
