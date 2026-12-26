@@ -2,17 +2,11 @@
 import { screen } from "electron";
 import koffi from "koffi";
 import type { Steer } from "../shared/protocol.ts";
+import { charOf, keyOf, type Key } from "./keys.ts";
 
 const MOVE = 0x1, WHEEL = 0x800, SIDEWAYS = 0x1000, VIRTUAL = 0x4000, ABSOLUTE = 0x8000, UP = 2, UNICODE = 4, EXTENDED = 1;
 const BUTTONS = [[1, 0x2, 0x4], [2, 0x20, 0x40], [4, 0x8, 0x10]] as const;
 const WHEELS = [[8, WHEEL, 120], [16, WHEEL, -120], [32, SIDEWAYS, -120], [64, SIDEWAYS, 120]] as const;
-const CONTROL = [0x11, 0x12, 0xa2, 0xa3, 0xa4, 0xa5];
-const KEYS: Record<number, number> = {
-  0xff08: 0x08, 0xff09: 0x09, 0xfe20: 0x09, 0xff0d: 0x0d, 0xff8d: 0x0d, 0xff1b: 0x1b, 0xffff: 0x2e, 0xff63: 0x2d, 0xff50: 0x24, 0xff57: 0x23, 0xff55: 0x21, 0xff56: 0x22,
-  0xff51: 0x25, 0xff52: 0x26, 0xff53: 0x27, 0xff54: 0x28, 0xffe1: 0xa0, 0xffe2: 0xa1, 0xffe3: 0xa2, 0xffe4: 0xa3, 0xffe9: 0xa4, 0xffea: 0xa5, 0xfe03: 0xa5,
-  0xffe5: 0x14, 0xffeb: 0x5b, 0xffec: 0x5c, 0xff67: 0x5d, 0xff61: 0x2c, 0xff13: 0x13, 0xff14: 0x91, 0xff7f: 0x90,
-};
-const FAR = new Set([0x2e, 0x2d, 0x24, 0x23, 0x21, 0x22, 0x25, 0x26, 0x27, 0x28, 0xa3, 0xa5, 0x5b, 0x5c, 0x5d]);
 
 interface Goal {
   display?: string;
@@ -33,7 +27,6 @@ const call = {
   top: user.func("__stdcall", "GetAncestor", "intptr", ["intptr", "uint"]),
   small: user.func("__stdcall", "IsIconic", "int", ["intptr"]),
   show: user.func("__stdcall", "ShowWindow", "int", ["intptr", "int"]),
-  keyFor: user.func("__stdcall", "VkKeyScanW", "short", ["uint16"]),
   frame: dwm.func("__stdcall", "DwmGetWindowAttribute", "int", ["intptr", "uint", "void *", "uint"]),
 };
 
@@ -45,7 +38,7 @@ interface Spot {
 
 let goal: Goal = {}, buttons = 0;
 let mine: Spot = { x: 0, y: 0 }, placed: (Spot & { at: number }) | null = null, movedAt = 0;
-const held = new Map<number, number>();
+const held = new Map<number, Key | null>();
 
 export function aim(next: Goal) {
   letGo();
@@ -142,16 +135,13 @@ function point(act: { x: number; y: number; buttons: number }) {
 
 function press({ sym, down }: { sym: number; down: boolean }) {
   if (goal.window && down && !same(Number(call.front()))) return;
-  const known = KEYS[sym] ?? (sym >= 0xffbe && sym <= 0xffd5 ? 0x70 + sym - 0xffbe : 0);
-  if (goal.window && (known === 0x5b || known === 0x5c)) return;
-  const char = sym < 0x100 ? sym : sym >= 0x01000000 ? sym - 0x01000000 : 0;
-  const shortcut = CONTROL.some((code) => [...held.values()].includes(code));
-  const code = known || (shortcut && char && char < 0x10000 ? Math.max(0, call.keyFor(char) & 0xff) : 0);
-  if (down) held.set(sym, code);
-  else if (!held.has(sym)) return;
-  const used = held.get(sym)!;
-  if (!down) held.delete(sym);
-  if (used && used !== 0xff) return key(used, 0, (down ? 0 : UP) | (FAR.has(used) ? EXTENDED : 0));
+  if (!down && !held.has(sym)) return;
+  const used = held.has(sym) ? held.get(sym)! : keyOf(sym, [...held.values()].map((other) => other?.code ?? 0));
+  if (goal.window && (used?.code === 0x5b || used?.code === 0x5c)) return;
+  if (down) held.set(sym, used);
+  else held.delete(sym);
+  if (used) return key(used.code, used.scan, (down ? 0 : UP) | (used.far ? EXTENDED : 0));
+  const char = charOf(sym);
   for (const unit of char ? String.fromCodePoint(char).split("") : []) key(0, unit.charCodeAt(0), UNICODE | (down ? 0 : UP));
 }
 
