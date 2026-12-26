@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import sys
+import time
 import urllib.request
 
 ARCHIVES = "/var/cache/apt/archives"
@@ -25,6 +26,7 @@ CODE_SETTINGS = {
     "workbench.welcomePage.experimentalOnboarding": False, "workbench.startupEditor": "none", "workbench.secondarySideBar.defaultVisibility": "hidden", "window.titleBarStyle": "native",
     "telemetry.telemetryLevel": "off", "update.mode": "none", "terminal.integrated.gpuAcceleration": "off",
 }
+FIREFOX = "/opt/cloudpc/firefox"
 OWN_COMMAND = {
     "code": ("code", "/usr/share/code/code", """export DONT_PROMPT_WSL_INSTALL=1
 data="$HOME/.config/Code/${CLOUDPC_PERSON:-shared}"
@@ -35,14 +37,34 @@ fi
 exec /usr/bin/code --no-sandbox --disable-gpu --password-store=basic --user-data-dir="$data" --extensions-dir="$HOME/.vscode/extensions" "$@"
 """),
     "google-chrome-stable": ("google-chrome", "/usr/bin/google-chrome-stable", """data="$HOME/.config/google-chrome/${CLOUDPC_PERSON:-shared}"
-exec /usr/bin/google-chrome-stable --no-sandbox --test-type --disable-gpu --password-store=basic --no-first-run --no-default-browser-check --user-data-dir="$data" "$@"
+pgrep -f -- "--user-data-dir=$data" > /dev/null || rm -f "$data"/Singleton*
+unshare -U true 2> /dev/null || open=(--no-sandbox --test-type)
+exec /usr/bin/google-chrome-stable "${open[@]}" --disable-gpu --disable-smooth-scrolling --hide-crash-restore-bubble --password-store=basic --no-first-run --no-default-browser-check --user-data-dir="$data" "$@"
 """),
 }
 
 
 def download(address):
-    with urllib.request.urlopen(address, timeout=60) as answer:
-        return answer.read()
+    data, tries = b"", 6
+    while True:
+        try:
+            request = urllib.request.Request(address, headers={"Range": f"bytes={len(data)}-"} if data else {})
+            with urllib.request.urlopen(request, timeout=60) as answer:
+                if data and answer.status != 206:
+                    data = b""
+                missing = answer.length
+                while part := answer.read(1 << 18):
+                    data += part
+                    missing = None if missing is None else missing - len(part)
+            if not missing:
+                return data
+        except OSError:
+            if tries == 1:
+                raise
+        tries -= 1
+        if not tries:
+            raise OSError(f"the download of {address} broke off")
+        time.sleep(3)
 
 
 def write(path, text, mode=0o644):
@@ -85,8 +107,22 @@ def prepare(names):
     return list(dict.fromkeys(ready))
 
 
+def fit_firefox():
+    places = {"policies.json": "/etc/firefox-esr/policies/policies.json", "firefox-esr.desktop": "/usr/local/share/applications/firefox-esr.desktop"}
+    if not os.path.isdir(FIREFOX):
+        return
+    for name, target in places.items():
+        with open(f"{FIREFOX}/{name}") as source:
+            write(target, source.read())
+    for command in ("firefox", "firefox-esr"):
+        if not os.path.lexists(f"/usr/local/bin/{command}"):
+            os.symlink(f"{FIREFOX}/firefox.sh", f"/usr/local/bin/{command}")
+
+
 def fit(names):
     for name in names:
+        if name == "firefox-esr":
+            fit_firefox()
         if name not in OWN_COMMAND:
             continue
         command, program, script = OWN_COMMAND[name]

@@ -11,4 +11,4 @@ show-command-settings=true
 show-command-lockscreen=false
 show-command-logout=false
 show-command-profile=false
-favorites=firefox-esr.desktop,thunar.desktop,xfce4-terminal.desktop,com.microsoft.VSCode.desktop,org.xfce.mousepad.desktop,galculator.desktop,xfce4-screenshooter.desktop,org.xfce.ristretto.desktop
+favorites=google-chrome.desktop,thunar.desktop,xfce4-terminal.desktop,com.microsoft.VSCode.desktop,org.xfce.mousepad.desktop,galculator.desktop,xfce4-screenshooter.desktop,org.xfce.ristretto.desktop

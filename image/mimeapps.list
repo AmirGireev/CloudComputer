@@ -1,7 +1,7 @@
 [Default Applications]
-text/html=firefox-esr.desktop
-x-scheme-handler/http=firefox-esr.desktop
-x-scheme-handler/https=firefox-esr.desktop
+text/html=google-chrome.desktop
+x-scheme-handler/http=google-chrome.desktop
+x-scheme-handler/https=google-chrome.desktop
 x-scheme-handler/vscode=com.microsoft.VSCode.UrlHandler.desktop
 application/pdf=ai.storyteller.pdfcraft.desktop
 inode/directory=thunar.desktop

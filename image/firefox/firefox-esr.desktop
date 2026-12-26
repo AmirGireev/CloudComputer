@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Firefox
-Exec=/opt/cloudpc/firefox.sh %u
+Exec=/opt/cloudpc/firefox/firefox.sh %u
 Icon=firefox-esr
 Terminal=false
 Categories=Network;WebBrowser;
