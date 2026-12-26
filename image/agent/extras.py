@@ -77,3 +77,16 @@ def add_gemini():
 
 def installed():
     return {GEMINI_NAME} if os.path.exists(GEMINI) else set()
+
+
+def renew():
+    """Brings the starters in PCs made with an older version up to date."""
+    old = []
+    for name, (command, _, script) in programs.OWN_COMMAND.items():
+        path = f"/usr/local/bin/{command}"
+        if os.path.exists(path):
+            with open(path) as source:
+                if not source.read().endswith(script):
+                    old.append(name)
+    programs.fit(old)
+    return old

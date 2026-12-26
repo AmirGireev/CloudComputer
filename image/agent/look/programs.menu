@@ -3,6 +3,7 @@
 <Menu>
   <Name>Xfce</Name>
   <DefaultAppDirs/>
+  <AppDir>/run/cloudpc/found</AppDir>
   <DefaultDirectoryDirs/>
   <Menu>
     <Name>Office</Name>
@@ -57,6 +58,12 @@
     <Directory>xfce-system.directory</Directory>
     <Include><Or><Category>System</Category><Category>Emulator</Category></Or></Include>
     <Exclude><Or><Category>X-XFCE-SettingsDialog</Category><Filename>xfce4-session-logout.desktop</Filename></Or></Exclude>
+  </Menu>
+  <Menu>
+    <Name>Files</Name>
+    <Directory>cloudpc-files.directory</Directory>
+    <DirectoryDir>/opt/cloudpc/agent/look</DirectoryDir>
+    <Include><Category>X-CloudPC-File</Category></Include>
   </Menu>
   <Menu>
     <Name>Settings</Name>
