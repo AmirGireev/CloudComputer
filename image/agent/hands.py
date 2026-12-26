@@ -41,7 +41,18 @@ def key_syms(text):
 class Hands:
     def __init__(self, screen, who, sleep=asyncio.sleep):
         self.screen, self.who, self.sleep = screen, who, sleep
+        self.part, self.scale, self.wide, self.high = 0, 1, screen.width, screen.height
         self.x, self.y = screen.width // 2, screen.height // 2
+
+    def look_at(self, part, wide, high):
+        """Works on one part of a screen and sees it scaled into a picture of this size."""
+        width, height = self.screen.parts[part]
+        if part != self.part:
+            self.x, self.y = width // 2, height // 2
+        self.part, self.wide, self.high, self.scale = part, wide, high, min(wide / width, high / height)
+
+    def edges(self):
+        return self.screen.parts[self.part] if hasattr(self.screen, "parts") else (self.screen.width, self.screen.height)
 
     async def act(self, name, given):
         if name == "screenshot":
@@ -49,7 +60,7 @@ class Hands:
         if name == "zoom":
             return {"image": await asyncio.to_thread(self.picture, self.region(given["region"]))}
         if name == "cursor_position":
-            return {"text": f"{self.x}, {self.y}"}
+            return {"text": f"{round(self.x * self.scale)}, {round(self.y * self.scale)}"}
         if name in BUTTONS:
             await self.click(BUTTONS[name], REPEATS.get(name, 1), given)
         elif name == "mouse_move":
@@ -77,25 +88,30 @@ class Hands:
         return max(0, min(LONGEST_WAIT, float(given["duration"])))
 
     def place(self, point):
-        x, y = int(point[0]), int(point[1])
-        if not (0 <= x < self.screen.width and 0 <= y < self.screen.height):
-            raise ValueError(f"{x}, {y} is outside the screen, which is {self.screen.width} by {self.screen.height}")
+        width, height = self.edges()
+        x, y = int(point[0] / self.scale), int(point[1] / self.scale)
+        if not (0 <= x < width and 0 <= y < height):
+            raise ValueError(f"{int(point[0])}, {int(point[1])} is outside the screen, which is {int(width * self.scale)} by {int(height * self.scale)}")
         return x, y
 
     def region(self, box):
-        left, top, right, bottom = (int(value) for value in box)
-        left, right = max(0, left), min(self.screen.width, right)
-        top, bottom = max(0, top), min(self.screen.height, bottom)
+        width, height = self.edges()
+        left, top, right, bottom = (int(value / self.scale) for value in box)
+        left, right = max(0, left), min(width, right)
+        top, bottom = max(0, top), min(height, bottom)
         if right <= left or bottom <= top:
             raise ValueError("this region is empty")
         return left, top, right, bottom
 
     async def mouse(self, buttons):
         for _ in range(40):
-            if await self.screen.arbiter.pointer(self.who, self.x, self.y, buttons):
+            if await self.screen.arbiter.pointer(self.who, self.left() + self.x, self.y, buttons):
                 return
             await self.sleep(0.1)
         raise RuntimeError("a person is using the mouse on this screen right now")
+
+    def left(self):
+        return self.screen.left(self.part) if self.part else 0
 
     async def move(self, point, buttons=0):
         self.x, self.y = self.place(point)
@@ -127,7 +143,8 @@ class Hands:
         try:
             await self.mouse(1)
             for step in range(1, 13):
-                await self.move([start[0] + (end[0] - start[0]) * step / 12, start[1] + (end[1] - start[1]) * step / 12], 1)
+                self.x, self.y = (int(a + (b - a) * step / 12) for a, b in zip(start, end))
+                await self.mouse(1)
                 await self.sleep(0.02)
             await self.mouse(0)
         finally:
@@ -160,11 +177,16 @@ class Hands:
         await self.screen.settle()
 
     def picture(self, box=None):
-        image = self.screen.capture()
+        image = self.screen.capture(self.part) if self.part else self.screen.capture()
         if box:
             image = image.crop(box)
-            scale = min(self.screen.width / image.width, self.screen.height / image.height)
+        scale = min(self.wide / image.width, self.high / image.height)
+        if scale != 1:
             image = image.resize((max(1, int(image.width * scale)), max(1, int(image.height * scale))), Image.LANCZOS)
+        if not box and image.size != (self.wide, self.high):
+            whole = Image.new("RGB", (self.wide, self.high))
+            whole.paste(image)
+            image = whole
         out = io.BytesIO()
         image.save(out, "JPEG", quality=85)
         return base64.b64encode(out.getvalue()).decode()

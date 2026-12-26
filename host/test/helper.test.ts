@@ -27,13 +27,18 @@ const claude = createServer(async (request, response) => {
 const agent = {
   send: () => {},
   call: async (message: any) => {
+    sent.push(message);
     done.push(message.op === "run" ? message.command : message.name);
     if (message.op === "act" && message.name !== "screenshot") inputs.push(JSON.parse(JSON.stringify(message.input)));
     if (message.name === broken) throw new Error("it broke");
     return message.name === "screenshot" ? { image: "AAAA" } : { text: "OK" };
   },
 } as unknown as Agent;
-const desk = { open: async () => ({ agent, screen: 3 }), point: () => {} };
+let points: unknown[][] = [], sent: any[] = [];
+const desk = {
+  open: async () => ({ agent, screen: 3 }), seat: () => ({ agent, screen: 5, part: 1, width: 2560, height: 1600 }),
+  point: (...point: unknown[]) => void points.push(point), unpoint: () => {},
+};
 const act = (id: string, name: string, input: object) => ({ type: "tool_use", id, name, toolset_name: "computer", input });
 const say = (text: string): Reply => ({ content: [{ type: "text", text }], stop_reason: "end_turn" });
 let helpers: Helpers;
@@ -44,7 +49,7 @@ after(() => {
   claude.closeAllConnections();
 });
 beforeEach(async () => {
-  [replies, asked, done, inputs, broken] = [[], [], [], [], ""];
+  [replies, asked, done, inputs, broken, points, sent] = [[], [], [], [], "", [], []];
   const address = `http://127.0.0.1:${(claude.address() as AddressInfo).port}`;
   helpers = new Helpers(desk, { claude: address, openai: address, gemini: address });
 });
@@ -183,4 +188,14 @@ test("a step that needs a person's yes is never carried out", async () => {
   helpers.start("ann", "Ann", "pc", "Send it");
   assert.match((await finished()).notes.at(-1)!.text, /This sends something/);
   assert.deepEqual(inputs, []);
+});
+
+test("the AI works on the screen of the person when they want it", async () => {
+  await helpers.setKey("ann", "claude", KEY);
+  replies.push({ content: [act("a", "left_click", { coordinate: [100, 50] })], stop_reason: "tool_use" }, say("Done"));
+  helpers.start("ann", "Ann", "pc", "Click there", 1);
+  assert.equal((await finished()).mine, true);
+  assert.deepEqual(points[0], ["pc", 5, "ai-ann", 200, 100, true, 1]);
+  assert.ok(sent.every((message) => message.screen === 5 && message.part === 1 && message.size[0] === 1280));
+  assert.match(JSON.stringify(asked.at(-1)), /at the same time as they do/);
 });

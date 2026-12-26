@@ -56,6 +56,14 @@ class HandsTest(unittest.IsolatedAsyncioTestCase):
         await self.hands.act("left_click_drag", {"start_coordinate": [10, 10], "coordinate": [100, 60]})
         self.assertEqual(self.seat.log[-2:], [(100, 60, 1), (100, 60, 0)])
 
+    async def test_works_scaled_on_another_part(self):
+        self.seat.parts, self.seat.left = {0: (1000, 700), 2: (2560, 1200)}, lambda part: 1000
+        self.hands.look_at(2, 1280, 800)
+        await self.hands.act("left_click", {"coordinate": [100, 50]})
+        self.assertIn((1200, 100, 1), self.seat.log)
+        with self.assertRaises(ValueError):
+            await self.hands.act("left_click", {"coordinate": [100, 700]})
+
     async def test_typing_and_keys(self):
         await self.hands.act("type", {"text": "aß\n"})
         self.assertEqual([sym for sym, down in self.seat.log if down], [ord("a"), 0xDF, 0xFF0D])
