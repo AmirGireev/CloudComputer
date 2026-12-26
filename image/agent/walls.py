@@ -12,6 +12,8 @@ import looks
 DRAWN = f"{looks.LOOK}/walls/./"
 FIRST = "/opt/cloudpc/wallpaper.png"
 SAVED = f"{looks.HOME}/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml"
+# Marks a profile that got the trash once, so somebody who hides it does not get it again.
+TRASH = "cloudpc-trash"
 hanging = {}
 
 
@@ -20,7 +22,8 @@ def names():
 
 
 def free(path):
-    return path in ("", FIRST) or path.startswith(DRAWN)
+    gone = path.startswith(f"{looks.LOOK}/walls/") and not os.path.exists(path)
+    return gone or path in ("", FIRST) or path.startswith(DRAWN)
 
 
 def draw(screen, part, last=""):
@@ -53,13 +56,19 @@ def change(monitor, wall):
     yield "xfconf-query", "-c", "xfce4-desktop", "-p", picture(monitor), "-n", "-t", "string", "-s", DRAWN + wall
 
 
+def trash():
+    if TRASH not in looks.read(SAVED):
+        for name in ("desktop-icons/file-icons/show-trash", TRASH):
+            yield "xfconf-query", "-c", "xfce4-desktop", "-p", f"/{name}", "-n", "-t", "bool", "-s", "true"
+
+
 def begin(screen):
-    """Gives the commands that hang the picture right before the desktop starts, so nobody sees it change."""
-    last = last_shown()
-    if not free(last):
-        return ""
-    draw(screen, 0, last)
-    return "".join(f"{shlex.join(command)}; " for command in change(0, hanging[screen, 0]))
+    """Gives the commands that prepare the desktop right before it starts, so nobody sees it change."""
+    last, commands = last_shown(), [*trash()]
+    if free(last):
+        draw(screen, 0, last)
+        commands += change(0, hanging[screen, 0])
+    return "".join(f"{shlex.join(command)}; " for command in commands)
 
 
 async def hang(run, screen, parts):

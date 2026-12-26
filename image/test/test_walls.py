@@ -54,10 +54,19 @@ class WallsTest(unittest.IsolatedAsyncioTestCase):
     def test_a_chosen_picture_stays(self):
         for chosen in ("/home/pc/cat.png", f"{walls.looks.LOOK}/walls/city.jpg"):
             self.save(chosen)
-            self.assertEqual(walls.begin(1), "")
+            self.assertNotIn(walls.DRAWN, walls.begin(1))
             self.assertEqual(walls.hanging, {})
         self.save(walls.FIRST)
         self.assertIn(walls.DRAWN, walls.begin(1))
+
+    def test_a_picture_that_no_longer_exists_is_replaced(self):
+        self.save(f"{walls.looks.LOOK}/walls/planet.jpg")
+        self.assertIn(walls.DRAWN, walls.begin(1))
+
+    def test_the_trash_is_put_on_the_desktop_once(self):
+        self.assertIn("show-trash", walls.begin(1))
+        self.save(walls.TRASH)
+        self.assertNotIn("show-trash", walls.begin(1))
 
     async def test_only_what_is_wrong_is_changed(self):
         values = {walls.picture(0): "/home/pc/cat.png", walls.picture(1): walls.FIRST}

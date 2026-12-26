@@ -3,7 +3,7 @@ import os
 import sys
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 W, H = 2560, 1600
 OUT, SMALL = (os.path.join(os.path.dirname(__file__), place) for place in ("../image/agent/look/walls", "../web/public/walls"))
@@ -95,6 +95,22 @@ def pines(seed, base, tall, count):
             edge = np.where(slope < 1, np.minimum(edge, top + slope * high * 0.17), edge)
         edge = np.where(np.abs(at - middle) < high * 0.012, np.minimum(edge, base - high), edge)
     return edge
+
+
+def curve(points, closed=True, steps=24):
+    dots = np.array(points, np.float32)
+    dots = np.concatenate([dots[-1:], dots, dots[:2]]) if closed else np.concatenate([dots[:1], dots, dots[-1:]])
+    part = (np.arange(steps) / steps)[:, None]
+    return np.concatenate([
+        0.5 * (2 * b + (c - a) * part + (2 * a - 5 * b + 4 * c - d) * part ** 2 + (3 * b - a - 3 * c + d) * part ** 3)
+        for a, b, c, d in zip(dots, dots[1:], dots[2:], dots[3:])
+    ])
+
+
+def shape(points, smoothed=True):
+    small = Image.new("L", (W * 2, H * 2))
+    ImageDraw.Draw(small).polygon([(x * H * 2, y * H * 2) for x, y in (curve(points) if smoothed else points)], fill=255)
+    return np.asarray(small.resize((W, H), Image.BOX), np.float32) / 255
 
 
 def aurora():
@@ -240,36 +256,6 @@ def city():
     return image
 
 
-def planet():
-    cloud, cloud2 = clouds(300, 4, 3, 6), clouds(301, 5, 3, 6)
-    image = ramp(Y + (X - 0.8) * 0.2, (0, "#050716"), (1, "#0c1030"))
-    band = np.exp(-((Y - 0.62 + (X - 0.8) * 0.42) / 0.26) ** 2)
-    glow(image, "#5a2bb8", smooth(0.42, 0.72, cloud) * band * 0.7)
-    glow(image, "#d0387f", smooth(0.5, 0.78, cloud2) * band * 0.55)
-    glow(image, "#2a7fd0", smooth(0.5, 0.8, 1 - cloud) * band * 0.5)
-    stars(image, 12, 2200)
-    x, y, r = 1.08, 0.44, 0.235
-    lean = -0.36
-    u, v = (X - x) * np.cos(lean) + (Y - y) * np.sin(lean), -(X - x) * np.sin(lean) + (Y - y) * np.cos(lean)
-    ring = np.hypot(u, v / 0.27) / r
-    grooves = 0.55 + 0.45 * np.interp(ring, np.linspace(1.3, 2.25, 60), np.random.default_rng(7).random(60)).astype(np.float32)
-    ring_mask = smooth(1.36, 1.39, ring) * smooth(2.2, 2.14, ring) * grooves * (1 - 0.85 * (smooth(1.79, 1.80, ring) * smooth(1.86, 1.85, ring)))
-    ring_color = ramp(ring, (1.36, "#8f6a6e"), (1.7, "#f3cfa0"), (2.2, "#a98fc0"))
-    ball = disc(x, y, r)
-    light = np.clip(((X - x) * -0.62 + (Y - y) * -0.5) / r + np.sqrt(np.clip(1 - ((X - x) ** 2 + (Y - y) ** 2) / r ** 2, 0, 1)) * 0.6, 0, 1)
-    behind = smooth(0.0, 0.004, v)
-    shade = 1 - smooth(1.04, 0.92, np.abs(v) / r) * smooth(-0.02, 0.05, u * 0.62 + v * 0.5) * 0.7
-    lay(image, ring_color * shade[..., None], ring_mask * (1 - behind) * 0.9)
-    stripes = v / r + (clouds(305, 6, 5, 5) - 0.5) * 0.16
-    skin = ramp(stripes, (-1, "#d9793f"), (-0.62, "#f6c27a"), (-0.4, "#e08a4c"), (-0.18, "#fbe0ac"), (0.02, "#e79a58"), (0.2, "#c65f3d"), (0.36, "#f3bb78"), (0.6, "#d0703f"), (1, "#a24a3c"))
-    lay(image, skin * (0.05 + 1.08 * light)[..., None], ball)
-    lay(image, ring_color * (0.5 + 0.5 * smooth(0.6, 0.0, u / r))[..., None], ring_mask * behind * 0.95)
-    mx, my, mr = 0.44, 0.70, 0.052
-    moon = np.clip(((X - mx) * -0.62 + (Y - my) * -0.5) / mr + 0.45, 0, 1) * (0.75 + 0.5 * (clouds(306, 60, 38, 3) - 0.3))
-    lay(image, rgb("#cfd6ea") * (0.04 + moon)[..., None], disc(mx, my, mr))
-    return image
-
-
 def forest():
     image = ramp(Y, (0, "#d9f08a"), (0.45, "#eef7b0"), (0.8, "#8fc25a"), (1, "#5f9c40"))
     glow(image, "#fffbd0", np.exp(-np.hypot((X - 0.95) * 0.8, Y - 0.22) * 3.4) * 0.9)
@@ -301,26 +287,6 @@ def forest():
             beam = smooth(0.50, 0.85, np.interp(angle, np.linspace(-1.6, 1.6, 90), np.random.default_rng(440 + number).random(90)).astype(np.float32))
             glow(image, "#fff6b8", beam * smooth(1.0, 0.2, Y) * 0.17)
     return image
-
-
-def paper():
-    field = clouds(516, 3, 2, 2, 0.35)
-    low, high = np.percentile(field, (2, 98))
-    field = (field - low) / (high - low)
-    colors = ("#fdf0d5", "#ffc857", "#ff9141", "#f2545b", "#b8336a", "#6a2c70", "#2b2459", "#12183f")
-    image = np.broadcast_to(rgb(colors[0]), (H, W, 3)).copy()
-    grain = clouds(520, 500, 312, 2) - 0.5
-    slide = lambda mask, dx, dy: np.pad(mask, ((dy, 0), (dx, 0)), "edge")[:H, :W]
-    steps = np.gradient(field)
-    steep = np.hypot(*steps) + 1e-6
-    for number, color in enumerate(colors[1:], 1):
-        level = number / len(colors)
-        mask = np.clip((field - level) / steep / 1.4 + 0.5, 0, 1)
-        shadow = soften(mask, 16) * 0.6 + soften(slide(mask, 14, 22), 8) * 0.5
-        lay(image, rgb(colors[number - 1]) * 0.28, np.clip(shadow, 0, 1) * 0.62)
-        lay(image, rgb(color) * (1 + (field - level)[..., None] * 0.25), mask)
-        lay(image, "#ffffff", np.clip(mask - slide(mask, 2, 3), 0, 1) * 0.35)
-    return image * (1 + grain[..., None] * 0.05)
 
 
 def balloons():
@@ -358,7 +324,174 @@ def balloons():
     return image
 
 
-PICTURES = {f.__name__: f for f in (aurora, dunes, shore, ridges, city, planet, forest, paper, balloons)}
+def swim(image, x, y, long, lean, back, belly, seed):
+    u, v = ((X - x) * np.cos(lean) + (Y - y) * np.sin(lean)) / long, (-(X - x) * np.sin(lean) + (Y - y) * np.cos(lean)) / long
+    place = lambda points: [(x + (a * np.cos(lean) - b * np.sin(lean)) * long, y + (a * np.sin(lean) + b * np.cos(lean)) * long) for a, b in points]
+    mottle = clouds(seed, 40, 26, 4) - 0.5
+    fin = lambda points, color, power: lay(image, rgb(color) * (1 + mottle * 0.5)[..., None], shape(place(points)) * power)
+    fin(((0.30, 0.06), (0.36, 0.05), (0.44, 0.13), (0.50, 0.22), (0.49, 0.25), (0.42, 0.20), (0.34, 0.13)), "#0f3d63", 0.9)
+    fin(((0.93, -0.080), (0.975, -0.105), (1.005, -0.160), (1.06, -0.225), (1.145, -0.272), (1.120, -0.200), (1.105, -0.150), (1.085, -0.105), (1.045, -0.070), (0.98, -0.060)), back, 1)
+    fin(((0.93, -0.080), (0.99, -0.092), (1.06, -0.098), (1.14, -0.072), (1.225, -0.005), (1.150, -0.018), (1.105, -0.030), (1.065, -0.052), (1.02, -0.056), (0.97, -0.060)), "#174f78", 1)
+    top = ((0.0, 0.0), (0.02, -0.035), (0.09, -0.066), (0.20, -0.088), (0.34, -0.102), (0.48, -0.104), (0.60, -0.103), (0.635, -0.122), (0.665, -0.128), (0.67, -0.105), (0.78, -0.094), (0.90, -0.084), (1.0, -0.082))
+    low = ((1.0, -0.062), (0.90, -0.048), (0.78, -0.022), (0.64, 0.022), (0.50, 0.066), (0.36, 0.094), (0.22, 0.100), (0.10, 0.080), (0.03, 0.045))
+    body = shape(place(top + low))
+    edge = lambda points: np.interp(u, *np.array(sorted(points)).T).astype(np.float32)
+    high, deep = edge(top[:7] + top[10:]), edge(low + ((0.0, 0.0),))
+    across = np.clip((v - high) / np.maximum(deep - high, 1e-3), 0, 1)
+    jaw = 0.60 - 0.10 * smooth(0.0, 0.25, u) + 0.24 * smooth(0.42, 0.95, u)
+    color = ramp(across, (0, "#4f9dbb"), (0.10, "#2d6f97"), (0.45, back), (1, back)) * (1 + mottle * 0.45)[..., None]
+    under = ramp(across, (0.4, belly), (0.8, belly), (1, "#5d8fae"))
+    pleats = 0.5 + 0.5 * np.sin((across - jaw) * 72)
+    under *= (1 - 0.30 * smooth(0.55, 0.9, pleats) * smooth(0.56, 0.40, u) * smooth(jaw + 0.01, jaw + 0.06, across))[..., None]
+    color += (under - color) * smooth(-0.012, 0.03, across - jaw + mottle * 0.10)[..., None]
+    lay(image, color, body)
+    lay(image, "#082740", np.exp(-np.abs(across - jaw) * 60) * smooth(0.27, 0.2, u) * body * 0.8)
+    eye = np.hypot(u - 0.215, (v - 0.018) * 1.25)
+    lay(image, "#6fa9c2", smooth(0.0105, 0.0085, eye) * body * 0.6)
+    lay(image, "#04121f", smooth(0.0075, 0.006, eye))
+    lay(image, "#ffffff", smooth(0.0022, 0.0014, np.hypot(u - 0.213, v - 0.0155)))
+    net = 1 - np.abs(clouds(seed + 3, 34, 20, 2) * 2 - 1)
+    glow(image, "#c9fbff", smooth(0.86, 0.99, net) * smooth(0.40, 0.0, across) * body * 0.3)
+    fin(((0.255, 0.050), (0.315, 0.040), (0.36, 0.085), (0.385, 0.165), (0.400, 0.245), (0.418, 0.325), (0.360, 0.268), (0.312, 0.190), (0.272, 0.110)), "#1c5880", 1)
+    lay(image, "#8cc3d6", np.clip(shape(place(((0.262, 0.060), (0.282, 0.105), (0.313, 0.185), (0.360, 0.262), (0.408, 0.316), (0.366, 0.256), (0.325, 0.185), (0.296, 0.105)))), 0, 1) * 0.55)
+
+
+def whale():
+    image = ramp(Y, (0, "#8ff0e6"), (0.10, "#3fc4d4"), (0.34, "#1583b4"), (0.68, "#0b4582"), (1, "#071f4d"))
+    glow(image, "#e6fff4", np.exp(-np.hypot((X - 1.02) * 0.75, Y + 0.02) * 4.4) * 0.8)
+    angle = np.arctan2(X - 1.02, Y + 0.42)
+    for seed, bands, power in ((700, 70, 0.34), (701, 130, 0.20)):
+        beam = np.interp(angle, np.linspace(-1.5, 1.5, bands), np.random.default_rng(seed).random(bands)).astype(np.float32)
+        glow(image, "#bff8f0", smooth(0.45, 1.0, beam) * smooth(0.95, 0.0, Y) ** 1.5 * power * np.exp(-np.abs(angle) * 0.9))
+    net = 1 - np.abs(clouds(702, 22, 60, 3) * 2 - 1)
+    glow(image, "#ffffff", smooth(0.80, 0.98, net) * smooth(0.13, 0.0, Y) * 0.7)
+    at = np.arange(W) / H
+    lay(image, "#0c4a80", below(0.90 - line(710, 5, 5) * 0.16) * 0.55)
+    rng = np.random.default_rng(715)
+    for _ in range(130):
+        a = rng.random() * 6.28
+        x, y, s = 0.30 + np.cos(a) * 0.17 * rng.random() ** 0.6, 0.27 + np.sin(a) * 0.065 * rng.random() ** 0.6, 0.0045 + 0.004 * rng.random()
+        far, tilt = (X - x) / s, (Y - y) / s + (X - x) / s * 0.18
+        fish = np.maximum(smooth(1.05, 0.95, np.hypot(far / 2.1, tilt / 0.75)), smooth(1.05, 0.95, np.abs(tilt) / np.clip((far - 1.5) * 0.65, 0.01, 1)) * (far > 1.5) * (far < 3.0))
+        lay(image, "#d5fbf5" if rng.random() < 0.3 else "#0f5f92", fish * 0.75)
+    swim(image, 0.98, 0.665, 0.36, -0.10, "#1f6288", "#a9d3dc", 730)
+    swim(image, 0.36, 0.475, 0.92, -0.13, "#133f63", "#d3e9e6", 720)
+    for x, y, count in ((0.40, 0.42, 26), (0.17, 0.80, 16), (1.36, 0.60, 14)):
+        for index in range(count):
+            r = 0.0022 + 0.0075 * rng.random() ** 2
+            bx, by = x + (rng.random() - 0.5) * 0.05 * (1 + index / 8), y - index * 0.42 / count * rng.random()
+            away = np.hypot(X - bx, Y - by)
+            glow(image, "#d9fffb", smooth(PIXEL, -PIXEL, np.abs(away - r) - r * 0.12) * 0.7 + smooth(r, 0, away) * 0.12)
+            glow(image, "#ffffff", smooth(r * 0.35, 0, np.hypot(X - bx + r * 0.35, Y - by + r * 0.35)) * 0.9)
+    lay(image, "#072a57", below(0.965 - line(711, 4, 6) * 0.13))
+    for index in range(34):
+        root = rng.random() * WIDE
+        if 0.45 < root < 1.12:
+            continue
+        high, lean, wide = 0.10 + 0.26 * rng.random(), (rng.random() - 0.5) * 0.10, 0.005 + 0.004 * rng.random()
+        up = np.clip((1.0 - Y) / high, 0, 1)
+        middle = root + lean * up + 0.012 * np.sin(up * 9 + index)
+        leaf = np.abs(np.sin(up * 26 + index)) * wide * 1.7
+        lay(image, ("#05234a", "#0a3a5c", "#0d4d61")[index % 3], smooth(PIXEL, -PIXEL, np.abs(X - middle) - (wide * 0.4 + leaf) * np.sqrt(1 - up)) * (Y > 1.0 - high))
+    lay(image, "#041a3b", below(1.0 - line(712, 6, 6) * 0.09))
+    return image
+
+
+def village():
+    image = ramp(Y, (0, "#0b1440"), (0.30, "#1d3273"), (0.52, "#4b5fa3"), (0.66, "#8f93c4"), (1, "#8f93c4"))
+    stars(image, 31, 1100, 0.55)
+    glow(image, "#cfdcff", np.exp(-np.hypot(X - 1.27, Y - 0.17) * 6) * 0.6)
+    lay(image, "#fbf6e3", disc(1.27, 0.17, 0.045))
+    for number, (snow, rock, top, rise, bumps) in enumerate((("#9aa8d6", "#5a6bad", 0.56, 0.24, 4), ("#b4c0e4", "#4d5fa0", 0.63, 0.20, 5))):
+        crest = lambda move: top - np.roll((1 - np.abs(line(800 + number * 5, bumps, 7, 0.5) * 2 - 1)) ** 1.6, move) * rise + 0.05
+        edge = crest(0)
+        depth, rough = Y - edge, clouds(806 + number, 26, 18, 5) - 0.5
+        even = np.asarray(Image.fromarray(edge[None]).resize((40, 1), Image.BOX).resize((W, 1), Image.BICUBIC))[0]
+        steep = np.gradient(even) * H
+        side = np.interp(X + depth * 0.45 + rough * 0.10, np.arange(W) / H, steep).astype(np.float32)
+        shade = smooth(-0.10, 0.22, side + rough * 0.5)[..., None]
+        bare = smooth(0.02, 0.05, depth - 0.055 + rough * 0.22) * smooth(0.0, 0.10, rough + 0.02)
+        color = rgb(snow) * (1 - shade) + rgb(rock) * shade
+        lay(image, color + (rgb(rock) * 0.85 - color) * (bare * 0.55)[..., None], below(edge))
+        lay(image, "#8f9ccf", smooth(0.02, 0.26, Y - edge) * 0.7)
+    at, rng = np.arange(W) / H, np.random.default_rng(820)
+
+    def slope(seed, base, wave, light, dark):
+        edge = base - line(seed, 3, 2) * wave
+        depth = Y - edge
+        lay(image, ramp(depth, (0, light), (0.22, dark), (1, dark)) * (1 + (clouds(seed + 1, 16, 14, 4) - 0.5) * 0.10)[..., None], below(edge))
+        return edge
+
+    def tree(x, y, high):
+        for step in range(7):
+            up = y - high * (0.10 + step * 0.125)
+            half, tall = high * (0.25 - step * 0.031), high * 0.22
+            layer = shape(((x - half, up), (x - half * 0.45, up + high * 0.022), (x, up + high * 0.006), (x + half * 0.5, up + high * 0.024), (x + half, up), (x, up - tall)), False)
+            lay(image, "#16335a", layer)
+            cap = shape(((x - half * 0.98, up - high * 0.002), (x - half * 0.42, up - high * 0.040), (x - half * 0.1, up - high * 0.022), (x + half * 0.22, up - high * 0.055), (x + half * 0.42, up - high * 0.085), (x, up - tall)), False)
+            lay(image, "#e3ebff", cap * 0.93)
+
+    def house(x, y, wide, high, wall, church=False):
+        warm = np.exp(-np.hypot((X - x) * 0.8, (Y - y - 0.015) * 1.5) / (wide * 0.95))
+        glow(image, "#ffb347", warm * 0.42)
+        half, roof = wide / 2, high * 0.95
+        lay(image, rgb(wall) * (0.95 - 0.35 * smooth(-half, half, X - x))[..., None], shape(((x - half, y), (x - half, y - high), (x + half, y - high), (x + half, y)), False))
+        chimney = x + half * 0.45
+        if not church:
+            lay(image, "#5b3a45", shape(((chimney - 0.007, y - high - roof * 0.3), (chimney - 0.007, y - high - roof * 1.02), (chimney + 0.007, y - high - roof * 1.02), (chimney + 0.007, y - high - roof * 0.3)), False))
+            lay(image, "#ffffff", shape(((chimney - 0.009, y - high - roof), (chimney - 0.007, y - high - roof * 1.1), (chimney + 0.007, y - high - roof * 1.1), (chimney + 0.009, y - high - roof)), False))
+            rise = np.clip((y - high - roof * 1.1 - Y) / 0.17, 0, 1)
+            drift = chimney + rise * 0.05 + 0.010 * np.sin(rise * 9 + x * 20)
+            glow(image, "#dfe6ff", np.exp(-((X - drift) / (0.004 + 0.018 * rise)) ** 2) * smooth(0, 0.05, rise) * (1 - rise) ** 1.4 * 0.5)
+        lay(image, "#eef3ff", shape(((x - half * 1.22, y - high * 0.93), (x - half * 1.17, y - high * 1.10), (x - half * 0.5, y - high - roof * 0.62), (x, y - high - roof), (x + half * 0.5, y - high - roof * 0.62), (x + half * 1.17, y - high * 1.10), (x + half * 1.22, y - high * 0.93)), False))
+        lay(image, rgb(wall) * 0.8, shape(((x - half * 0.86, y - high * 0.98), (x, y - high - roof * 0.70), (x + half * 0.86, y - high * 0.98)), False))
+        def window(wx, wy, a, b):
+            glow(image, "#ffae42", np.exp(-np.hypot(X - wx, Y - wy) / (a * 2.2)) * 0.45)
+            inside = smooth(PIXEL, -PIXEL, np.maximum(np.abs(X - wx) - a, np.abs(Y - wy) - b))
+            lay(image, ramp((Y - wy) / b, (-1, "#ffe9a3"), (1, "#ffb64a")), inside)
+            lay(image, "#6b3b2a", inside * np.maximum(smooth(0.0011, 0.0004, np.abs(X - wx)), smooth(0.0011, 0.0004, np.abs(Y - wy))))
+            lay(image, "#ffffff", smooth(PIXEL, -PIXEL, np.maximum(np.abs(X - wx) - a * 1.2, np.abs(Y - wy - b * 1.1) - b * 0.13)))
+        a, b = wide * 0.085, high * 0.17
+        for place in ((-0.28, 0.28) if wide < 0.13 else (-0.33, 0.0, 0.33)):
+            window(x + wide * place, y - high * 0.62, a, b)
+        window(x, y - high - roof * 0.26, a * 0.8, b * 0.8)
+        door = x - wide * 0.12
+        lay(image, "#4a2430", shape(((door - a, y), (door - a, y - high * 0.36), (door + a, y - high * 0.36), (door + a, y)), False))
+        lay(image, "#f4f7ff", smooth(0, 0.004, Y - (y - 0.006 - 0.004 * np.sin((X - x) * 90))) * smooth(half * 1.25, half * 1.0, np.abs(X - x)) * smooth(0.016, 0.004, Y - y))
+
+    far = slope(830, 0.72, 0.05, "#c6d1f0", "#93a3d6")
+    for x in np.sort(rng.random(46)) * WIDE:
+        tree(x, far[min(W - 1, int(x * H))] + 0.012, 0.05 + 0.04 * rng.random())
+    near = slope(834, 0.82, 0.07, "#dbe4fb", "#9fb0e0")
+    on = lambda edge, x: float(edge[min(W - 1, int(x * H))])
+    x, y = 0.83, on(near, 0.83) + 0.012
+    tower = 0.036
+    lay(image, ramp((X - x) / tower, (-1, "#d9c2b4"), (1, "#8d7590")), shape(((x - tower, y), (x - tower, y - 0.20), (x + tower, y - 0.20), (x + tower, y)), False))
+    lay(image, "#e9f0ff", shape(((x - tower * 1.25, y - 0.195), (x - tower * 0.5, y - 0.26), (x, y - 0.40), (x + tower * 0.5, y - 0.26), (x + tower * 1.25, y - 0.195)), False))
+    lay(image, "#93a3d6", shape(((x, y - 0.40), (x + tower * 0.5, y - 0.26), (x + tower * 1.25, y - 0.195), (x + tower * 0.3, y - 0.195)), False) * 0.8)
+    glow(image, "#ffb347", np.exp(-np.hypot(X - x, Y - y + 0.155) * 45) * 0.6)
+    lay(image, "#ffe39a", disc(x, y - 0.155, 0.012))
+    house(0.915, on(near, 0.915) + 0.014, 0.14, 0.065, "#c9a99b", True)
+    for x, wide, wall in ((0.60, 0.105, "#9c4a45"), (1.09, 0.12, "#8a5a44"), (0.42, 0.10, "#b98a5a"), (1.27, 0.10, "#a3504a")):
+        house(x, on(near, x) + 0.012, wide, wide * 0.52, wall)
+    for x in (0.50, 0.70, 1.00, 1.19, 1.37, 0.31):
+        tree(x, on(near, x) + 0.02, 0.10 + 0.04 * rng.random())
+    front = slope(838, 0.95, 0.08, "#eaf0ff", "#a9b9e6")
+    for x, wide, wall in ((0.76, 0.17, "#8f3f42"), (1.17, 0.16, "#a8734a")):
+        house(x, on(front, x) + 0.014, wide, wide * 0.52, wall)
+    for x, high in ((0.10, 0.44), (0.235, 0.30), (1.50, 0.42), (1.385, 0.26), (0.56, 0.17), (0.98, 0.15)):
+        tree(x, on(front, x) + 0.05, high)
+    slope(842, 1.05, 0.10, "#f3f7ff", "#b9c7ee")
+    for _ in range(620):
+        fx, fy, r = rng.random() * WIDE, rng.random(), 0.0010 + 0.0034 * rng.random() ** 3
+        a, b, reach = int(fx * H), int(fy * H), int(r * H * 2) + 2
+        ys, xs = slice(max(0, b - reach), b + reach), slice(max(0, a - reach), a + reach)
+        spot = smooth(r * 1.3, r * 0.3, np.hypot(X[ys, xs] - fx, Y[ys, xs] - fy))[..., None] * (0.45 + 0.5 * rng.random())
+        image[ys, xs] += (1 - image[ys, xs]) * spot
+    return image
+
+
+PICTURES = {f.__name__: f for f in (aurora, dunes, shore, ridges, city, forest, balloons, whale, village)}
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
