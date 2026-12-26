@@ -1,5 +1,6 @@
 // Decodes the picture and sound of a shared screen and draws it on a canvas.
 import { PACKET, type Codec } from "../../shared/protocol.ts";
+import { prompt } from "./prompt.ts";
 
 const H264 = "avc1.42E02A";
 
@@ -54,7 +55,7 @@ export class Player {
       });
       this.decoder.configure({ codec: H264, optimizeForLatency: true });
     }
-    this.decoder.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: (this.time += 33_333), data }));
+    this.decoder.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: (this.time += 33_333), data: key ? prompt(data) : data }));
   }
 
   private async picture(data: Uint8Array) {

@@ -1,11 +1,11 @@
-# Tests that a new recording can start next to running ones without freezing the display.
+# Tests that a new recording can start next to running ones without freezing the display and that a stopped one leaves nothing behind.
 import subprocess
 import sys
 import textwrap
 import unittest
 
 SCRIPT = textwrap.dedent("""
-    import asyncio, os, subprocess, sys, time
+    import asyncio, gc, os, subprocess, sys, time, weakref
     sys.path.insert(0, "/opt/cloudpc/agent")
     server = subprocess.Popen(["Xtigervnc", ":77", "-geometry", "1280x800", "-depth", "24", "-SecurityTypes", "None", "-rfbport", "-1", "-rfbunixpath", "/tmp/test-streams"], stderr=subprocess.DEVNULL)
     time.sleep(2)
@@ -23,6 +23,20 @@ SCRIPT = textwrap.dedent("""
         seat._watch(["h264"], 2)
         seat._watch([], 3)
         time.sleep(0.03)
+    seat.parts = {part: (320, 800) for part in range(4)}
+    for turn in range(60):
+        for part in range(4):
+            seat._watch(["h264"], part)
+            time.sleep(turn % 12 / 1000)
+        for part in range(4):
+            seat._watch([], part)
+    seat._watch(["h264"], 0)
+    old = weakref.ref(seat.streams[0, "h264"])
+    seat._watch([], 0)
+    gc.collect()
+    assert old() is None, "a stopped recording stays in memory"
+    seat._watch(["h264"], 0)
+    seat._watch(["h264"], 2)
     del seat.parts[2]
     seat._watch(["h264"], 2)
     assert not [key for key in seat.streams if key[0]], "a closed screen is still recorded"

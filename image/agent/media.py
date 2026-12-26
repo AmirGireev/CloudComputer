@@ -1,4 +1,5 @@
 # Turns one virtual screen into a video stream and its sound into an audio stream.
+import contextlib
 import ctypes
 import os
 import threading
@@ -11,6 +12,11 @@ from gi.repository import Gst, GstVideo
 
 import wire
 
+# GStreamer remembers which encoders exist, and a PC that got its card later would never find the one of the card.
+if os.path.exists("/dev/dxg") and "GST_REGISTRY" not in os.environ:
+    os.environ["GST_REGISTRY"] = "/root/.cache/gstreamer-1.0/card.bin"
+    with contextlib.suppress(OSError):
+        os.remove(os.environ["GST_REGISTRY"])
 Gst.init(None)
 
 
@@ -67,18 +73,22 @@ class Pipeline:
         self.on_packet = on_packet
         self.pipeline = Gst.parse_launch(description)
         self.gate = self.pipeline.get_by_name("gate")
-        self.gate.get_static_pad("src").add_probe(Gst.PadProbeType.BUFFER, self._probe)
-        self.out = self.pipeline.get_by_name("out")
-        self.out.connect("new-sample", self._sample)
+        pad, self.out, bus = self.gate.get_static_pad("src"), self.pipeline.get_by_name("out"), self.pipeline.get_bus()
+        bus.enable_sync_message_emission()
+        probe, sample, error = pad.add_probe(Gst.PadProbeType.BUFFER, self._probe), self.out.connect("new-sample", self._sample), bus.connect("sync-message::error", self._error)
+        self.ties = [lambda: pad.remove_probe(probe), lambda: self.out.disconnect(sample), lambda: bus.disconnect(error), bus.disable_sync_message_emission]
 
     def start(self):
         self.pipeline.set_state(Gst.State.PLAYING)
 
-    def pause(self):
-        self.pipeline.set_state(Gst.State.PAUSED)
-
     def stop(self):
         self.pipeline.set_state(Gst.State.NULL)
+        # Every tie keeps the stopped recording in memory, with a graphics card that is about 90 MB each time.
+        while self.ties:
+            self.ties.pop()()
+
+    def _error(self, _bus, message):
+        print("a stream stopped:", message.parse_error()[0].message, flush=True)
 
     def _probe(self, _pad, info):
         return Gst.PadProbeReturn.OK if self.wanted(info.get_buffer()) else Gst.PadProbeReturn.DROP
@@ -97,28 +107,48 @@ class VideoStream(Pipeline):
         self.card, self.pixels, self.on_broken = codec == "h264" and pace.card, width * height, on_broken
         encoder = CARD if self.card else ENCODERS[codec]
         super().__init__(
-            f"ximagesrc display-name={display} use-damage=false show-pointer=false startx={left} starty={top} endx={left + width - 1} endy={top + height - 1} ! video/x-raw,framerate={FPS}/1"
+            f"ximagesrc name=source display-name={display} use-damage=false show-pointer=false startx={left} starty={top} endx={left + width - 1} endy={top + height - 1} ! video/x-raw,framerate={FPS}/1"
             f" ! identity name=gate ! queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream"
             f" ! {encoder.format(bitrate=bitrate)} ! appsink name=out sync=false emit-signals=true max-buffers=8",
             on_packet,
         )
-        bus = self.pipeline.get_bus()
-        bus.enable_sync_message_emission()
-        bus.connect("sync-message::error", self._error)
+        self.source = self.pipeline.get_by_name("source").get_static_pad("src")
+        self.parked, self.block, self.broken = threading.Event(), None, False
 
     def _error(self, _bus, message):
-        print("the picture stopped:", message.parse_error()[0].message, flush=True)
+        super()._error(_bus, message)
+        self.broken = True
+        self.parked.set()
         if self.card and self.on_broken:
             pace.card = False
             self.on_broken()
+
+    def open(self):
+        self.pipeline.set_state(Gst.State.PAUSED)
 
     def start(self):
         pace.change(self, True)
         super().start()
 
+    def park(self):
+        """Holds the recording between two pictures, where it does not lock the display."""
+        if self.block is None and not self.broken:
+            self.parked.clear()
+            self.block = self.source.add_probe(Gst.PadProbeType.BLOCK | Gst.PadProbeType.BUFFER, self._park)
+
+    def _park(self, _pad, _info):
+        self.parked.set()
+        return Gst.PadProbeReturn.OK
+
+    def resume(self):
+        if self.block is not None:
+            self.source.remove_probe(self.block)
+            self.block = None
+
     def stop(self):
         pace.change(self, False)
         super().stop()
+        self.resume()
 
     def wanted(self, buffer):
         self.turn += 1
@@ -157,6 +187,14 @@ class AudioStream(Pipeline):
         sound = buffer.extract_dup(0, buffer.get_size())
         self.quiet = 0 if sound.count(0) != len(sound) else self.quiet + 1
         return self.quiet < 25
+
+
+def park(streams):
+    for stream in streams:
+        stream.park()
+    for stream in streams:
+        if stream.block is not None and not stream.parked.wait(2):
+            print("a recording did not come to rest", flush=True)
 
 
 KINDS = {"h264": wire.H264, "jpeg": wire.JPEG}

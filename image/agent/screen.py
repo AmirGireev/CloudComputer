@@ -19,7 +19,7 @@ import files
 import looks
 import wire
 from arbiter import Arbiter
-from media import KINDS, AudioStream, VideoStream
+from media import KINDS, AudioStream, VideoStream, park
 from rfb import RfbInput
 
 UID, HOME = 1000, "/home/pc"
@@ -259,15 +259,16 @@ class Screen:
             if parts == self.parts:
                 return
             active, windows, old = list(self.streams), self._places(), self.parts
-            for stream in self.streams.values():
-                stream.pause()
+            park(self.streams.values())
             for key in active:
                 self.streams.pop(key).stop()
             wanted = self.rfb.resize(list(parts.values()))
-            for _ in range(100):
+            for tries in range(250):
                 shape = self.x.screen().root.get_geometry()
                 if (shape.width, shape.height) == wanted:
                     break
+                if tries % 50 == 49:
+                    self.rfb.resize(list(parts.values()))
                 await asyncio.sleep(0.02)
             else:
                 parts, wanted = old, None
@@ -376,17 +377,22 @@ class Screen:
         missing = [name for name in codecs if name in KINDS and (part, name) not in self.streams]
         if not extra and not missing:
             return
-        # A running stream locks the display for each picture, so a new one could wait for it forever.
-        for stream in self.streams.values():
-            stream.pause()
+        # A recording locks the display for each picture. Opening another one in that moment would make both wait forever.
+        running = list(self.streams.values())
+        park(running)
         for key in extra:
             self.streams.pop(key).stop()
         for name in missing:
             kind = KINDS[name]
             region = (self.left(part), 0, *self.parts[part])
             self.streams[part, name] = VideoStream(self.display, name, lambda data, key, kind=kind: self._packet(kind, data, key, part), region, lambda: self.loop.call_soon_threadsafe(self._again, part))
-        for stream in reversed(self.streams.values()):
+        fresh = [self.streams[part, name] for name in missing]
+        for stream in fresh:
+            stream.open()
+        for stream in fresh:
             stream.start()
+        for stream in running:
+            stream.resume()
 
     def _again(self, part):
         codecs = [name for number, name in self.streams if number == part]
