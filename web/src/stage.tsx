@@ -1,10 +1,10 @@
 // Shows one screen of the shared PC with everybody's mouse pointers.
 import { ChevronDown, FileDown } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import type { ToClient } from "../../shared/protocol.ts";
 import { carryFrom, type Carried } from "./carry.ts";
-import { attachInput, KEYS, press, symOf, type View } from "./input.ts";
+import { attachInput, KEYS, press, symOf, type Point, type View } from "./input.ts";
 import { live, useLive, type Line } from "./live.ts";
 import { bestCodec, Player } from "./player.ts";
 import { dropped, uploads } from "./uploads.tsx";
@@ -16,6 +16,7 @@ export const isPhone = () => matchMedia("(max-width: 760px), (max-height: 480px)
 interface Props {
   line?: Line;
   float?: boolean;
+  full?: boolean;
   target: Target;
   volume?: number;
   typing?: boolean;
@@ -27,10 +28,11 @@ interface Props {
 const nameOf = ({ pc, screen, part }: Target) => `${pc}/${screen}/${part}`;
 const HOME: View = { zoom: 1, x: 0, y: 0 };
 
-export function Stage({ line = live, float = false, target, volume = 0, typing, onTyping, onAt, onLost }: Props) {
+export function Stage({ line = live, float = false, full = false, target, volume = 0, typing, onTyping, onAt, onLost }: Props) {
   const { state } = useLive();
   const [connected, setConnected] = useState(line.connected);
   const [part, setPart] = useState(0);
+  const filled = useRef(full);
   const asked = useRef(""), settled = useRef("");
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -46,6 +48,7 @@ export function Stage({ line = live, float = false, target, volume = 0, typing, 
   const [carried, setCarried] = useState<Carried | null>(null);
   const number = useRef<number | null>(null);
   const [dropping, setDropping] = useState(false);
+  const [touch, setTouch] = useState<(Point & { long: boolean; key: number }) | null>(null);
   const [phone] = useState(isPhone);
   const current = useRef(target);
   current.current = target;
@@ -134,8 +137,9 @@ export function Stage({ line = live, float = false, target, volume = 0, typing, 
         const size = wantedSize(), text = JSON.stringify(size);
         if (current.current.screen !== null || !box.width || text === asked.current) return;
         const before = JSON.parse(asked.current || "{}") as Partial<typeof size>;
-        if (phone && before.width === size.width && Math.abs(size.height - before.height!) < before.height! * 0.12) return;
+        if (phone && filled.current === full && before.width === size.width && Math.abs(size.height - before.height!) < before.height! * 0.12) return;
         asked.current = text;
+        filled.current = full;
         line.send({ t: "size", ...size });
       }, 250);
     };
@@ -148,7 +152,7 @@ export function Stage({ line = live, float = false, target, volume = 0, typing, 
       clearTimeout(calm);
       clearTimeout(timer);
     };
-  }, [line, shown, phone, wantedSize]);
+  }, [line, shown, phone, full, wantedSize]);
 
   useEffect(() => {
     const pair = mine && !phone ? pairWindows(target.pc, part, float, canvas.current!, () => size.current) : null;
@@ -157,6 +161,7 @@ export function Stage({ line = live, float = false, target, volume = 0, typing, 
       view: () => viewRef.current,
       setView,
       leave: () => document.querySelector<HTMLElement>(".shelf button, .tab button")?.focus(),
+      touched: (at, long) => setTouch({ ...at, long, key: performance.now() }),
       cross: (e) => pair?.cross(e) ?? null,
       carry: phone ? undefined : carryFrom(target.pc, () => number.current, setCarried),
     });
@@ -172,7 +177,8 @@ export function Stage({ line = live, float = false, target, volume = 0, typing, 
   useEffect(() => line.send({ t: "sound", on: loud }), [line, loud, target.pc, target.screen, target.part]);
 
   const waiting = !connected ? "Reconnecting to the host" : pc?.status === "starting" ? `Starting ${pc.name}` : ready ? "" : "Opening the screen";
-  const scale = fit.width / shown.width;
+  const scale = fit.width / size.current.width;
+  const tip = Math.max(0.45, Math.min(1, (fit.width * view.zoom) / 1000)) / view.zoom;
 
   return (<>
     {carried && createPortal(<div className="carried" data-low={carried.y > innerHeight - 90} style={{ left: Math.min(Math.max(carried.x, 0), innerWidth), top: Math.min(Math.max(carried.y, 0), innerHeight) }}><FileDown />{carried.text}</div>, document.body)}
@@ -195,7 +201,7 @@ export function Stage({ line = live, float = false, target, volume = 0, typing, 
         void uploads.add(target.pc, "Desktop", dropped(e.dataTransfer), true);
       }}
     >
-      <div className="picture" data-own={mine} style={{ width: fit.width, height: fit.height, transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}>
+      <div className="picture" data-own={mine} style={{ width: fit.width, height: fit.height, transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`, "--tip": tip, "--near": 1 / view.zoom } as CSSProperties}>
         <canvas ref={canvas} width={1280} height={800} style={{ cursor }} />
         {pointers.map((p) => {
           const person = state?.people.find((x) => x.id === p.person.replace(/^pc-/, ""));
@@ -206,6 +212,7 @@ export function Stage({ line = live, float = false, target, volume = 0, typing, 
             </div>
           );
         })}
+        {touch && <i key={touch.key} className="touch" data-long={touch.long} style={{ left: touch.x * scale, top: touch.y * scale }} onAnimationEnd={() => setTouch(null)} />}
       </div>
       {waiting && <div className="veil" role="status"><span className="working" />{waiting}</div>}
       {dropping && <div className="veil drop">Drop to copy to the desktop</div>}

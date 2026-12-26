@@ -108,10 +108,13 @@ progress { width: 100%; height: .6rem; accent-color: var(--action); }
 .picture { position: relative; transform-origin: center; }
 .picture canvas { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .pointer { position: absolute; left: 0; top: 0; pointer-events: none; transition: transform 45ms linear; filter: drop-shadow(0 1px 1px rgb(0 0 0 / .4)); }
-.pointer svg { width: 20px; height: 22px; display: block; }
-.pointer span { position: absolute; left: 16px; top: 18px; padding: 0 .4rem; border-radius: 4px; background: currentColor; font-size: .8rem; font-weight: 600; white-space: nowrap; }
+.pointer svg { width: calc(20px * var(--tip)); height: calc(22px * var(--tip)); display: block; }
+.pointer span { position: absolute; left: calc(16px * var(--tip)); top: calc(18px * var(--tip)); padding: 0 .5em; border-radius: 4px; background: currentColor; font-size: calc(3px + 10px * var(--tip)); font-weight: 600; white-space: nowrap; }
 .pointer span::first-line { color: #fff; }
 .pointer[data-down="true"] svg { scale: .85; }
+.touch { position: absolute; width: 2.6rem; height: 2.6rem; margin: -1.3rem; border: 3px solid #fff; border-radius: 50%; background: rgb(255 255 255 / .35); box-shadow: 0 0 0 2px var(--action); pointer-events: none; animation: touch .6s ease-out forwards; }
+.touch[data-long="true"] { background: var(--action); animation-duration: 1.1s; }
+@keyframes touch { from { scale: calc(.35 * var(--near)); } 35% { opacity: 1; } to { scale: var(--near); opacity: 0; } }
 .veil { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 1rem; padding: 1rem; text-align: center; background: rgb(26 16 32 / .72); color: #f6eef3; font-size: 1.15rem; }
 .veil.solid { background: #1a1020; }
 .veil.drop { pointer-events: none; }
@@ -292,6 +295,10 @@ summary { cursor: pointer; font-weight: 600; }
 
 .workspace[data-phone="true"] .frame { margin: 0; border-width: 0; border-radius: 0; }
 .workspace[data-phone="true"][data-typing="true"] .shelf { display: none; }
+.workspace[data-full="true"] :is(.tab, .shelf[data-open="false"]) { display: none; }
+.workspace[data-full="true"] .frame { grid-template-rows: minmax(0, 1fr); }
+.workspace[data-full="true"] .shelf { position: fixed; z-index: 6; inset: auto 0 0; background: var(--shell); }
+.workspace .handle { position: fixed; z-index: 6; left: 0; top: 50%; width: 1.7rem; min-height: 3.4rem; padding: 0; translate: 0 -50%; border: 0; border-radius: 0 10px 10px 0; background: var(--shell); opacity: .75; }
 .workspace[data-phone="true"] .shelf { justify-content: space-around; gap: 0; padding: .1rem .2rem calc(.1rem + env(safe-area-inset-bottom)); }
 .panel .rail { display: block; }
 .panel .lanes { margin-top: 0; flex-direction: column; gap: 1rem; overflow: visible; }
@@ -321,6 +328,9 @@ summary { cursor: pointer; font-weight: 600; }
 .showing svg { width: 1.1rem; }
 .showing small { margin-left: .5rem; font-weight: 400; }
 .showing button { min-height: 1.8rem; padding: 0 .8rem; border: 0; background: #fff; color: #8d1a3c; font-weight: 700; }
+.update { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem 1.4rem; padding: .8rem .9rem .8rem 1.3rem; border-radius: 14px; background: var(--panel); font-weight: 600; }
+.update small { font-weight: 400; }
+.update progress { flex: 1; max-width: 16rem; }
 .sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .7rem; }
 .sources button { display: grid; gap: .4rem; padding: .5rem; min-width: 0; }
 .sources img { width: 100%; aspect-ratio: 16 / 10; object-fit: contain; border-radius: 5px; background: var(--wall); }
@@ -328,6 +338,3 @@ summary { cursor: pointer; font-weight: 600; }
 .carried { position: fixed; z-index: 20; display: flex; align-items: center; gap: .5rem; max-width: 22rem; padding: .5rem .8rem; border-radius: 8px; background: #2f1f36; color: #fff; font-size: .9rem; font-weight: 600; pointer-events: none; translate: -50% 1.2rem; }
 .carried[data-low="true"] { translate: -50% calc(-100% - 1rem); }
 .carried svg { width: 1.1rem; }
-.update { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem 1.4rem; padding: .8rem .9rem .8rem 1.3rem; border-radius: 14px; background: var(--panel); font-weight: 600; }
-.update small { font-weight: 400; }
-.update progress { flex: 1; max-width: 16rem; }

@@ -1,5 +1,5 @@
 // Puts the shared screen, the other screens and all actions on one page.
-import { ArrowLeft, Bot, ChevronDown, ChevronUp, FolderOpen, GitBranch, GitMerge, History as HistoryIcon, Keyboard, LayoutGrid, Maximize, MonitorPlay, Package, Settings, UserPlus, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeft, Bot, ChevronDown, ChevronRight, ChevronUp, FolderOpen, GitBranch, GitMerge, History as HistoryIcon, Keyboard, LayoutGrid, Maximize, Minimize, MonitorPlay, Package, Settings, UserPlus, Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { AskAi, StopAi } from "./ai.tsx";
 import { History } from "./history.tsx";
@@ -39,6 +39,8 @@ function Inside({ id, go }: { id: string; go: (path: string) => void }) {
   const [lost, setLost] = useState("");
   const [folded, setFolded] = useState(() => localStorage.getItem("folded") === "yes");
   const [attempt, setAttempt] = useState(0);
+  const [full, setFull] = useState(false);
+  const [bar, setBar] = useState(false);
   const phone = isPhone();
   const pc = state?.pcs.find((p) => p.id === target.pc);
   const me = state?.people.find((p) => p.id === state.me);
@@ -63,6 +65,11 @@ function Inside({ id, go }: { id: string; go: (path: string) => void }) {
     return () => void (document.title = "Cloud-PC");
   }, [pc?.name]);
 
+  useEffect(() => {
+    const left = () => setFull(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", left);
+    return () => document.removeEventListener("fullscreenchange", left);
+  }, []);
   useEffect(() => () => void (document.fullscreenElement && document.exitFullscreen().catch(() => {})), []);
 
   const shown = useRef({ target, at, lost });
@@ -86,6 +93,14 @@ function Inside({ id, go }: { id: string; go: (path: string) => void }) {
     setLost("");
   }, []);
 
+  // Not every browser of a phone can fill the screen, there only the bars of Cloud-PC go away.
+  const fill = () => {
+    const on = phone ? !full : !document.fullscreenElement;
+    setBar(false);
+    setFull(on);
+    if (on) void document.documentElement.requestFullscreen?.({ navigationUI: "hide" }).catch(() => {});
+    else if (document.fullscreenElement) void document.exitFullscreen();
+  };
   const again = () => {
     setLost("");
     setAttempt(attempt + 1);
@@ -141,7 +156,7 @@ function Inside({ id, go }: { id: string; go: (path: string) => void }) {
   );
 
   return (
-    <div className="workspace" style={{ "--owner": owner?.color ?? me.color } as CSSProperties} data-phone={phone} data-typing={typing} data-folded={folded && !phone}>
+    <div className="workspace" style={{ "--owner": owner?.color ?? me.color } as CSSProperties} data-phone={phone} data-typing={typing} data-folded={folded && !phone} data-full={phone && full}>
       <div className="frame" data-spot={at ? JSON.stringify({ pc: pc.id, screen: at.screen }) : undefined}>
         <div className="tab">
           <div className="side">
@@ -161,9 +176,10 @@ function Inside({ id, go }: { id: string; go: (path: string) => void }) {
             <p>{waiting ? pc.note || "Starting" : lost}</p>
             {!locked && !waiting && <button type="button" className="main" onClick={again}>{pc.status !== "on" ? "Turn it on" : mayScreen ? "Open my screen" : "Try again"}</button>}
           </div></div>
-        ) : <Stage key={attempt} target={target} volume={volume} typing={typing} onTyping={setTyping} onAt={onAt} onLost={onLost} />}
+        ) : <Stage key={attempt} full={full} target={target} volume={volume} typing={typing} onTyping={setTyping} onAt={onAt} onLost={onLost} />}
       </div>
-      <nav className="shelf" aria-label="Screens and tools">
+      {phone && full && !typing && <button type="button" className="handle" aria-label={bar ? "Hide tools" : "Show tools"} aria-expanded={bar} onClick={() => setBar(!bar)}>{bar ? <ChevronDown /> : <ChevronRight />}</button>}
+      <nav className="shelf" aria-label="Screens and tools" data-open={bar} onClick={() => setBar(false)}>
         {phone ? (
           <>
             <Tool icon={<MonitorPlay />} text="Screens" onClick={() => setOpen("screens")} />
@@ -171,19 +187,20 @@ function Inside({ id, go }: { id: string; go: (path: string) => void }) {
             {!pc.own && <Tool icon={<FolderOpen />} text="Files" onClick={() => setOpen("files")} />}
             {pc.parent ? mayBring && <Tool icon={<GitMerge />} text="Merge" onClick={() => setOpen("merge")} /> : copy}
             <Tool icon={<LayoutGrid />} text="More" onClick={() => setOpen("more")} />
+            {full && <Tool icon={<Minimize />} text="Exit" onClick={fill} />}
           </>
         ) : (
           <>
             <button type="button" className="fold" aria-expanded={!folded} aria-label={folded ? "Show screens and tools" : "Hide screens and tools"} title={folded ? "Show screens and tools" : "Hide screens and tools"} onClick={fold}>{folded ? <ChevronUp /> : <ChevronDown />}</button>
             {!folded && screens}
-            {!folded && <div className="tools">{tools}<Tool icon={<Maximize />} text="Full screen" onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())} /></div>}
+            {!folded && <div className="tools">{tools}<Tool icon={<Maximize />} text="Full screen" onClick={fill} /></div>}
           </>
         )}
       </nav>
       {!phone && floats.map((float, level) => <FloatWindow key={float.key} float={float} level={level} onChange={change} onRaise={raise} onBig={(f) => (change(float.key, null), toBig(f))} onWindow={toWindow} />)}
       {open === "rules" && <PcSettings pc={pc} onClose={close} />}
       {open === "screens" && <Panel title="Screens" onClose={close}>{screens}{lock}</Panel>}
-      {open === "more" && <Panel title="More" onClose={close}><div className="tool-list">{tools}</div></Panel>}
+      {open === "more" && <Panel title="More" onClose={close}><div className="tool-list">{tools}{!full && <Tool icon={<Maximize />} text="Full screen" onClick={() => (close(), fill())} />}</div></Panel>}
       {open === "invite" && <Invite pc={pc} onClose={close} />}
       {open === "ai" && <AskAi pc={pc} helper={state.helper} onClose={close} onWatch={(number) => visit({ pc: pc.id, screen: number })} part={own ? at?.part ?? null : pc.screens.find((s) => s.person === me.id)?.parts[0]?.part ?? null} />}
       {open === "files" && <Files pc={pc} onClose={close} />}

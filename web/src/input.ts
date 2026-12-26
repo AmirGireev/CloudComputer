@@ -31,11 +31,12 @@ interface Options {
   view: () => View;
   setView: (view: View) => void;
   leave: () => void;
+  touched: (at: Point, long: boolean) => void;
   cross: (e: MouseEvent) => Point | null;
   carry?: { move: (e: PointerEvent) => void; back: () => void; release: (e: PointerEvent) => boolean };
 }
 
-interface Point {
+export interface Point {
   x: number;
   y: number;
   part?: number;
@@ -138,6 +139,7 @@ export function attachInput(line: Line, stage: HTMLElement, canvas: HTMLCanvasEl
       started.kind = "drag";
       navigator.vibrate?.(15);
       send(place(x, y), LEFT);
+      options.touched(last, true);
     }, 450);
   }, { passive: false });
   on(canvas, "touchmove", (e) => {
@@ -182,6 +184,7 @@ export function attachInput(line: Line, stage: HTMLElement, canvas: HTMLCanvasEl
       send(at, 0);
       send(at, LEFT);
       send(at, 0);
+      options.touched(at, false);
     }
     if (touch.kind === "drag") {
       const moved = Math.hypot(e.changedTouches[0]!.clientX - touch.x, e.changedTouches[0]!.clientY - touch.y) > 10;
