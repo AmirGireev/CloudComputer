@@ -1,18 +1,52 @@
 // Lets a person show their own computer to the others, choose who may control it and stop at any time.
-import { AppWindow, Monitor } from "lucide-react";
+import { AppWindow, ArrowLeft, Monitor, Settings, UserPlus } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { Pc } from "../../shared/protocol.ts";
 import { errorText } from "./api.ts";
+import { Backdrop } from "./backdrop.tsx";
 import { live, useLive } from "./live.ts";
+import { Invite } from "./panels.tsx";
 import { Panel, useTask } from "./parts.tsx";
+import { PcSettings } from "./rules.tsx";
 import { bridge, canShow, share, useShare, type Source } from "./share.ts";
 
+const shownBy = (pc: Pc | undefined, person: string) => pc?.screens.find((screen) => screen.person === `pc-${person}`)?.own;
+
 export function OwnPc({ pc, onClose }: { pc: Pc; onClose: () => void }) {
-  const active = useShare();
-  return active?.pc === pc.id ? <Showing pc={pc} onClose={onClose} /> : <Choose pc={pc} onClose={onClose} />;
+  const shown = useShare()?.pc === pc.id;
+  return (
+    <Panel title={shown ? "Your PC is shown" : "Show your own PC"} onClose={onClose} wide={!!bridge && !shown}>
+      {shown ? <Showing pc={pc} onStop={onClose} /> : <Choose pc={pc} onShown={() => !bridge && onClose()} />}
+    </Panel>
+  );
 }
 
-function Choose({ pc, onClose }: { pc: Pc; onClose: () => void }) {
+export function OwnHome({ pc, go }: { pc: Pc; go: (path: string) => void }) {
+  const shown = useShare()?.pc === pc.id;
+  const [open, setOpen] = useState<"" | "invite" | "rules">("");
+  const close = () => setOpen("");
+  return (
+    <main className="home">
+      <Backdrop />
+      <header className="home-head">
+        <button type="button" className="icon" aria-label="All PCs" title="All PCs" onClick={() => go("/")}><ArrowLeft /></button>
+        <h1>{pc.name}</h1>
+        <div className="actions">
+          <button type="button" onClick={() => setOpen("rules")}><Settings />Settings</button>
+          <button type="button" className="main" onClick={() => setOpen("invite")}><UserPlus />Invite</button>
+        </div>
+      </header>
+      <section className="own-home">
+        <h2>{shown ? "Your PC is shown" : "What do you want to show?"}</h2>
+        {shown ? <Showing pc={pc} /> : <Choose pc={pc} />}
+      </section>
+      {open === "invite" && <Invite pc={pc} onClose={close} />}
+      {open === "rules" && <PcSettings pc={pc} onClose={close} />}
+    </main>
+  );
+}
+
+function Choose({ pc, onShown }: { pc: Pc; onShown?: () => void }) {
   const [sources, setSources] = useState<Source[] | null>(null);
   const { busy, run } = useTask();
   const load = useCallback(() => void bridge?.sources().then(setSources, () => setSources([])), []);
@@ -20,7 +54,7 @@ function Choose({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   const show = (source?: Source) => run(source?.id ?? "show", async () => {
     try {
       await share.start(pc.id, source);
-      if (!source) onClose();
+      onShown?.();
     } catch (problem) {
       if ((problem as Error).name !== "NotAllowedError") throw new Error(errorText(problem));
     }
@@ -30,50 +64,47 @@ function Choose({ pc, onClose }: { pc: Pc; onClose: () => void }) {
       {chosen.map((source) => <button key={source.id} type="button" disabled={!!busy} onClick={() => void show(source)}><img src={source.picture} alt="" /><span>{source.name}</span></button>)}
     </div></section>
   );
-  return (
-    <Panel title="Show your own PC" onClose={onClose} wide={!!bridge}>
-      <p>Your computer becomes one more screen in the row of {pc.name}. Everyone here can watch, nobody can control it until you allow it. You can stop at any time with one click.</p>
-      {!canShow() ? <p className="warn">This needs Chrome or Edge on a computer, and a secure link that starts with https.</p> : bridge ? (<>
-        {!sources && <p className="quiet"><span className="working" /> Looking for your windows</p>}
-        {sources && list("Your whole screen", sources.filter((source) => source.whole))}
-        {sources && list("Only one window", sources.filter((source) => !source.whole))}
-        <footer><button type="button" onClick={load}>Look again</button></footer>
-      </>) : (<>
-        <p className="quiet">Your browser asks what you want to show. Others can only watch here, because a browser cannot let anyone control your computer. That works from the Cloud-PC app.</p>
-        <footer><button type="button" className="main" data-first disabled={!!busy} onClick={() => void show()}><Monitor />Choose what to show</button></footer>
-      </>)}
-    </Panel>
-  );
+  if (!canShow()) return <p className="warn">This needs Chrome or Edge on a computer and a link that starts with https.</p>;
+  if (!bridge) {
+    return (<>
+      <p>Others can watch. To let them control it, use the Cloud-PC app.</p>
+      <footer><button type="button" className="main" data-first disabled={!!busy} onClick={() => void show()}><Monitor />Choose what to show</button></footer>
+    </>);
+  }
+  return (<>
+    <p>Others can watch. You decide who may control it.</p>
+    {!sources && <p className="quiet"><span className="working" /> Looking for your windows</p>}
+    {sources && list("Whole screen", sources.filter((source) => source.whole))}
+    {sources && list("One window", sources.filter((source) => !source.whole))}
+    <footer><button type="button" onClick={load}>Look again</button></footer>
+  </>);
 }
 
-function Showing({ pc, onClose }: { pc: Pc; onClose: () => void }) {
+function Showing({ pc, onStop }: { pc: Pc; onStop?: () => void }) {
   const { state } = useLive();
-  const active = useShare()!;
-  const own = pc.screens.find((screen) => screen.person === `pc-${state!.me}`)?.own;
-  const others = state!.people.filter((person) => person.id !== state!.me && !/^(ai|pc)-/.test(person.id) && (person.online || own?.allowed.includes(person.id)));
-  return (
-    <Panel title="Your PC is shown" onClose={onClose}>
-      <p>Everyone on {pc.name} can see: {active.title}. Click your PC in the row to come back here.</p>
-      {active.steer ? (
-        <fieldset>
-          <legend>Who may use your mouse and keyboard</legend>
-          {others.map((person) => (
-            <label key={person.id} className="switch"><input type="checkbox" checked={own?.allowed.includes(person.id) ?? false} onChange={(e) => share.allow(person.id, e.target.checked)} />{person.name}</label>
-          ))}
-          {!others.length && <p className="quiet">Nobody else is here right now.</p>}
-          <p className="quiet">Only allow people you trust. Whoever may control your whole screen can open your files and programs.</p>
-        </fieldset>
-      ) : <p className="quiet">Others can only watch. Use the Cloud-PC app to let someone control it.</p>}
-      <footer><button type="button" className="danger" data-first onClick={() => (share.stop(), onClose())}>Stop showing</button></footer>
-    </Panel>
-  );
+  const active = useShare();
+  const own = shownBy(pc, state!.me);
+  const others = state!.people.filter((person) => person.id !== state!.me && !/^(ai|pc)-/.test(person.id) && person.uses.includes(pc.root) && (person.online || own?.allowed.includes(person.id)));
+  return (<>
+    <p>Everyone on {pc.name} sees: {active?.title}</p>
+    {active?.steer ? (
+      <fieldset>
+        <legend>Who may control it</legend>
+        {others.map((person) => (
+          <label key={person.id} className="switch"><input type="checkbox" checked={own?.allowed.includes(person.id) ?? false} onChange={(e) => share.allow(person.id, e.target.checked)} />{person.name}</label>
+        ))}
+        <p className="quiet">{others.length ? "They can open your files and programs, so only allow people you trust." : "Nobody else is here right now."}</p>
+      </fieldset>
+    ) : <p className="quiet">Others can only watch.</p>}
+    <footer><button type="button" className="danger" data-first onClick={() => (share.stop(), onStop?.())}>Stop showing</button></footer>
+  </>);
 }
 
 export function ShowingBar() {
   const active = useShare();
   const { state } = useLive();
   if (!active) return null;
-  const own = state?.pcs.find((pc) => pc.id === active.pc)?.screens.find((screen) => screen.person === `pc-${state.me}`)?.own;
+  const own = shownBy(state?.pcs.find((pc) => pc.id === active.pc), state?.me ?? "");
   const names = own?.allowed.map((id) => state!.people.find((person) => person.id === id)?.name).filter(Boolean) ?? [];
   return (
     <div className="showing" role="status">

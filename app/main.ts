@@ -3,7 +3,8 @@ import { existsSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, Notification, screen, session, shell, Tray, utilityProcess, type DesktopCapturerSource, type UtilityProcess } from "electron";
 import { freeName } from "../shared/names.ts";
-import { aim, steer } from "./steer.ts";
+import { drawPointers, hidePointers } from "./overlay.ts";
+import { aim, ownMouse, steer } from "./steer.ts";
 
 type FromHost = { t: "ready"; link: string } | { t: "failed"; text: string } | { t: "status"; running: number; shared: boolean; autostart: boolean } | { t: "done" };
 
@@ -78,7 +79,7 @@ function openWindow() {
     event.preventDefault();
     if (!running && !shared) return void quit();
     win?.hide();
-    if (!told) new Notification({ title: "Cloud-PC keeps running", body: "Your PCs stay on. Open or quit Cloud-PC with its symbol next to the clock.", icon: picture("icon.png") }).show();
+    if (!told) new Notification({ title: "Cloud-PC keeps running", body: "Quit it with the symbol next to the clock.", icon: picture("icon.png") }).show();
     told = true;
   });
   win.on("closed", () => (win = null));
@@ -101,10 +102,23 @@ function answerPage() {
     if (trusted(event)) chosen = offered.find((source) => source.id === id) ?? null;
   });
   ipcMain.on("steer", (event, act) => trusted(event) && showing && steer(act));
+  ipcMain.on("pointers", (event, list) => trusted(event) && showing && drawPointers(list));
+  let watching: NodeJS.Timeout | undefined;
   ipcMain.on("showing", (event, on: boolean) => {
     if (!trusted(event)) return;
     showing = on;
-    if (!on) aim({});
+    clearInterval(watching);
+    if (on) {
+      let last = "";
+      watching = setInterval(() => {
+        const mouse = ownMouse(), text = JSON.stringify(mouse);
+        if (mouse && text !== last && !event.sender.isDestroyed()) event.sender.send("mouse", mouse);
+        last = text;
+      }, 33);
+    } else {
+      aim({});
+      hidePointers();
+    }
     drawTray();
   });
   session.defaultSession.setDisplayMediaRequestHandler((request, answer) => {
@@ -128,7 +142,7 @@ function saveDownloads() {
     const path = join(folder, existsSync(join(folder, name)) ? freeName(name, new Set(readdirSync(folder))) : name);
     item.setSavePath(path);
     item.once("done", (_done, state) => {
-      const note = new Notification({ title: state === "completed" ? basename(path) : `${name} was not saved`, body: state === "completed" ? "Saved in your Downloads folder. Click to show it." : "The download stopped. Try it again.", icon: picture("icon.png") });
+      const note = new Notification({ title: state === "completed" ? basename(path) : `${name} was not saved`, body: state === "completed" ? "Saved in Downloads. Click to show it." : "The download stopped. Try it again.", icon: picture("icon.png") });
       if (state === "completed") note.on("click", () => shell.showItemInFolder(path));
       note.show();
     });
@@ -152,7 +166,7 @@ async function quit() {
   if (running) {
     const { response } = await dialog.showMessageBox({
       type: "question", title: "Cloud-PC", message: `Turn off ${running === 1 ? "the PC" : `${running} PCs`} and quit?`,
-      detail: "Files stay saved. Open windows are closed for everyone who is in there.", buttons: ["Turn off and quit", "Keep running"], defaultId: 1, cancelId: 1,
+      detail: "Files stay saved. Open windows close for everyone.", buttons: ["Turn off and quit", "Keep running"], defaultId: 1, cancelId: 1,
     });
     if (response !== 0) return;
   }

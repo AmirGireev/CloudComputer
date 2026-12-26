@@ -1,6 +1,6 @@
 // Shows the own computer, or one window of it, to the others on a PC.
 import { useSyncExternalStore } from "react";
-import { PACKET, type Codec, type Steer, type ToClient } from "../../shared/protocol.ts";
+import { PACKET, type Codec, type Pointer, type Steer, type ToClient } from "../../shared/protocol.ts";
 import { Line, live } from "./live.ts";
 
 export interface Source {
@@ -15,6 +15,8 @@ interface AppBridge {
   choose(id: string): Promise<void>;
   steer(act: Steer): void;
   showing(on: boolean): void;
+  pointers(list: Pointer[]): void;
+  onMouse(moved: (mouse: { x: number; y: number; down: boolean }) => void): void;
   onStop(stop: () => void): void;
 }
 
@@ -57,7 +59,7 @@ class Share {
 
   async start(pc: string, source?: Source) {
     if (source) await bridge!.choose(source.id);
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: { width: { max: MOST.width }, height: { max: MOST.height }, frameRate: { max: 30 } }, audio: false });
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: { width: { max: MOST.width }, height: { max: MOST.height }, frameRate: { max: 30 }, ...(source && { cursor: "never" }) }, audio: false });
     this.stop();
     const track = stream.getVideoTracks()[0]!, frames = framesOf(track);
     const first = await frames.read();
@@ -87,6 +89,12 @@ class Share {
       if (this.last && message.key) this.encode(this.last);
       this.changed = true;
     } else if (message.t === "steer") bridge?.steer(message.act);
+    else if (message.t === "cursors") {
+      bridge?.pointers(message.list.flatMap(({ person, x, y }) => {
+        const { name, color } = live.state?.people.find((known) => known.id === person) ?? {};
+        return name && color ? [{ id: person, name, color, x: x / this.size.width, y: y / this.size.height }] : [];
+      }));
+    }
     else if (message.t === "lost" && this.line === line) {
       live.toast(message.reason);
       this.stop();
@@ -164,6 +172,10 @@ class Share {
     if (this.last && this.line) this.line.sendBytes(new Uint8Array([PACKET.thumb, ...await this.picture(480, 0.6)]));
   }
 
+  mouse(at: { x: number; y: number; down: boolean }) {
+    this.line?.send({ t: "mouse", ...at });
+  }
+
   allow(person: string, on: boolean) {
     this.line?.send({ t: "allow", person, on });
   }
@@ -198,4 +210,5 @@ class Share {
 
 export const share = new Share();
 bridge?.onStop(() => share.stop());
+bridge?.onMouse((at) => share.mouse(at));
 export const useShare = () => useSyncExternalStore(share.subscribe, share.snapshot);

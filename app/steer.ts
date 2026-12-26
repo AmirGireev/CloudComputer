@@ -1,4 +1,4 @@
-// Moves the mouse and presses keys on this Windows computer for a person who was allowed to.
+// Lets a person who was allowed to use this Windows computer, next to the owner's own mouse.
 import { screen } from "electron";
 import koffi from "koffi";
 import type { Steer } from "../shared/protocol.ts";
@@ -23,6 +23,9 @@ const POINT = koffi.struct("POINT", { x: "int", y: "int" });
 const user = koffi.load("user32.dll"), dwm = koffi.load("dwmapi.dll");
 const call = {
   send: user.func("__stdcall", "SendInput", "uint", ["uint", "void *", "int"]),
+  position: user.func("__stdcall", "GetCursorPos", "int", [koffi.out(koffi.pointer(POINT))]),
+  jump: user.func("__stdcall", "SetCursorPos", "int", ["int", "int"]),
+  pressed: user.func("__stdcall", "GetAsyncKeyState", "short", ["int"]),
   metric: user.func("__stdcall", "GetSystemMetrics", "int", ["int"]),
   front: user.func("__stdcall", "GetForegroundWindow", "intptr", []),
   toFront: user.func("__stdcall", "SetForegroundWindow", "int", ["intptr"]),
@@ -34,12 +37,54 @@ const call = {
   frame: dwm.func("__stdcall", "DwmGetWindowAttribute", "int", ["intptr", "uint", "void *", "uint"]),
 };
 
+const CALM = 700, SETTLE = 40;
+interface Spot {
+  x: number;
+  y: number;
+}
+
 let goal: Goal = {}, buttons = 0;
+let mine: Spot = { x: 0, y: 0 }, placed: (Spot & { at: number }) | null = null, movedAt = 0;
 const held = new Map<number, number>();
 
 export function aim(next: Goal) {
   letGo();
   goal = next;
+  mine = position();
+  placed = null;
+}
+
+function position() {
+  const spot = { x: 0, y: 0 };
+  call.position(spot);
+  return spot;
+}
+
+const far = (a: Spot, b: Spot) => Math.abs(a.x - b.x) > 2 || Math.abs(a.y - b.y) > 2;
+const holding = () => [1, 2, 4].some((code) => call.pressed(code) < 0);
+
+// Windows has one mouse. While a guest uses it, the owner's place is remembered, and it jumps back as soon as the owner moves.
+export function ownMouse() {
+  const box = area(), now = position();
+  if (!box || (placed && Date.now() - placed.at < SETTLE)) return null;
+  if (far(now, placed ?? mine)) {
+    movedAt = Date.now();
+    mine = placed ? { x: mine.x + now.x - placed.x, y: mine.y + now.y - placed.y } : now;
+    if (placed) giveBack();
+  }
+  return { x: (mine.x - box.x) / box.width, y: (mine.y - box.y) / box.height, down: !buttons && holding() };
+}
+
+function giveBack() {
+  const { x, y } = buttons ? placed! : mine;
+  call.jump(x, y);
+  if (buttons) placed!.at = Date.now();
+  else placed = null;
+}
+
+export function place() {
+  const box = area();
+  return box && screen.screenToDipRect(null, box);
 }
 
 function area() {
@@ -80,7 +125,8 @@ function point(act: { x: number; y: number; buttons: number }) {
   const box = area();
   if (!box) return;
   const x = Math.round(box.x + act.x * (box.width - 1)), y = Math.round(box.y + act.y * (box.height - 1));
-  const pressing = act.buttons & ~buttons;
+  const pressing = act.buttons & ~buttons, calm = Date.now() - movedAt > CALM;
+  if (!buttons && (pressing ? holding() : !calm)) return;
   if (goal.window && pressing && !same(Number(call.under({ x, y })))) {
     call.toFront(goal.window);
     if (!same(Number(call.under({ x, y })))) return;
@@ -90,6 +136,8 @@ function point(act: { x: number; y: number; buttons: number }) {
   for (const [mask, down, up] of BUTTONS) if ((act.buttons ^ buttons) & mask) mouse(act.buttons & mask ? down : up);
   for (const [mask, flag, step] of WHEELS) if (pressing & mask) mouse(flag, 0, 0, step);
   buttons = act.buttons;
+  placed = { x, y, at: Date.now() };
+  if (!buttons && !calm) giveBack();
 }
 
 function press({ sym, down }: { sym: number; down: boolean }) {
