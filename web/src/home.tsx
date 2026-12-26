@@ -1,11 +1,13 @@
 // Shows all shared PCs with their branches and lets the host add new ones.
-import { FolderInput, Pencil, Plus, Power, Send, Settings as Gear, Trash2 } from "lucide-react";
+import { FolderInput, MonitorSmartphone, Pencil, Plus, Power, Send, Settings, Trash2 } from "lucide-react";
 import { useEffect, useState, type CSSProperties } from "react";
-import type { HostSettings, Pc, Setup } from "../../shared/protocol.ts";
+import type { Pc, Setup } from "../../shared/protocol.ts";
 import { api } from "./api.ts";
 import { useLive } from "./live.ts";
 import { HandOver, TakeOver } from "./panels.tsx";
 import { Face, Panel, useTask } from "./parts.tsx";
+import { AppSettings, PcSettings } from "./rules.tsx";
+import { elsewhere, joinThere, ShareTwin, StaleTwin, twinText } from "./twin.tsx";
 
 export function Home({ go }: { go: (path: string) => void }) {
   const { state } = useLive();
@@ -15,6 +17,8 @@ export function Home({ go }: { go: (path: string) => void }) {
   const [removing, setRemoving] = useState<Pc | null>(null);
   const [naming, setNaming] = useState<Naming | null>(null);
   const [giving, setGiving] = useState<Pc | null>(null);
+  const [sharing, setSharing] = useState("");
+  const [ruling, setRuling] = useState<Pc | null>(null);
   const [open, setOpen] = useState<"" | "take" | "settings">("");
   const { busy, run } = useTask();
 
@@ -46,7 +50,7 @@ export function Home({ go }: { go: (path: string) => void }) {
         <h1>Cloud-PC</h1>
         <div className="actions">
           <button type="button" className="me" onClick={() => setNaming({ title: "Your name", name: me.name, path: "me" })}><Face person={me} /><span>{me.name}</span></button>
-          {me.host && state.settings && <button type="button" onClick={() => setOpen("settings")}><Gear />Settings</button>}
+          {me.host && state.settings && <button type="button" onClick={() => setOpen("settings")}><Settings />Settings</button>}
           {me.host && usable && !first && <>
             <button type="button" onClick={() => setOpen("take")}><FolderInput />Take over a PC</button>
             <button type="button" className="main" onClick={() => setAdding(true)}><Plus />New PC</button>
@@ -64,10 +68,12 @@ export function Home({ go }: { go: (path: string) => void }) {
           </div>}
         </section>
       )}
-      {roots.map((pc) => <ul key={pc.id} className="family"><Branch pc={pc} go={go} onRemove={setRemoving} onName={setNaming} onGive={setGiving} /></ul>)}
+      {roots.map((pc) => <ul key={pc.id} className="family"><Branch pc={pc} go={go} onRemove={setRemoving} onName={setNaming} onGive={setGiving} onRules={setRuling} onShare={(pc) => setSharing(pc.id)} /></ul>)}
       {adding && <NewPc onClose={() => setAdding(false)} go={go} />}
-      {open === "take" && <TakeOver onClose={() => setOpen("")} onDone={(id) => go(`/pc/${id}`)} />}
-      {open === "settings" && state.settings && <Settings settings={state.settings} onClose={() => setOpen("")} />}
+      {open === "take" && <TakeOver onClose={() => setOpen("")} onDone={(id, shared) => (shared ? setOpen("") : go(`/pc/${id}`))} />}
+      {open === "settings" && state.settings && <AppSettings settings={state.settings} onClose={() => setOpen("")} />}
+      {ruling && <PcSettings pc={ruling} onClose={() => setRuling(null)} />}
+      {roots.filter((pc) => pc.id === sharing).map((pc) => <ShareTwin key={pc.id} pc={pc} onClose={() => setSharing("")} />)}
       {giving && <HandOver pc={giving} onClose={() => setGiving(null)} />}
       {naming && <Rename {...naming} onClose={() => setNaming(null)} />}
       {removing && (
@@ -102,33 +108,7 @@ function Rename({ title, name: old, path, onClose }: Naming & { onClose: () => v
   );
 }
 
-function Settings({ settings, onClose }: { settings: HostSettings; onClose: () => void }) {
-  const [draft, setDraft] = useState(settings);
-  const { busy, run } = useTask();
-  const { most } = settings;
-  const slider = (name: "people" | "memoryGb" | "cpus" | "running", title: string, about: string, low: number, high: number, unit: (n: number) => string) => (
-    <label className="range"><span>{title}<output>{unit(draft[name])}</output></span>
-      <input type="range" min={low} max={Math.max(low, high, draft[name])} value={draft[name]} onChange={(e) => setDraft({ ...draft, [name]: Number(e.target.value) })} />
-      <small>{about}</small>
-    </label>
-  );
-  const { people, memoryGb, cpus, running, autostart } = draft;
-  return (
-    <Panel title="Settings" onClose={onClose}>
-      <form onSubmit={(e) => (e.preventDefault(), void run("save", () => api("PATCH", "settings", { people, memoryGb, cpus, running, autostart })).then((ok) => ok && onClose()))}>
-        {slider("people", "People in one PC", "How many may work in the same PC at the same time.", 1, 8, (n) => (n === 1 ? "1 person" : `${n} people`))}
-        {slider("memoryGb", "Memory for each PC", most.memoryGb ? `The most a PC may use. Docker has ${most.memoryGb} GB on this computer for all PCs together. Everyone who opens VS Code needs about 1 GB.` : "The most a PC may use.", 2, most.memoryGb || 16, (n) => `${n} GB`)}
-        {slider("cpus", "Processor for each PC", most.cpus ? `This computer has ${most.cpus} cores.` : "", 1, most.cpus || 16, (n) => (n === 1 ? "1 core" : `${n} cores`))}
-        {slider("running", "PCs that run at the same time", "Copies count too.", 1, 8, String)}
-        {settings.canAutostart && <label className="switch"><input type="checkbox" checked={autostart} onChange={(e) => setDraft({ ...draft, autostart: e.target.checked })} /><span>Start Cloud-PC with Windows<small>It waits next to the clock, so people you allow can turn a PC on without you.</small></span></label>}
-        <p className="quiet">Less memory takes effect the next time a PC is turned on. Everything else works right away.</p>
-        <footer><button type="submit" className="main" disabled={!!busy}>Save settings</button></footer>
-      </form>
-    </Panel>
-  );
-}
-
-function Branch({ pc, go, onRemove, onName, onGive }: { pc: Pc; go: (path: string) => void; onRemove: (pc: Pc) => void; onName: (naming: Naming) => void; onGive: (pc: Pc) => void }) {
+function Branch({ pc, go, onRemove, onName, onGive, onRules, onShare }: { onShare: (pc: Pc) => void; pc: Pc; go: (path: string) => void; onRemove: (pc: Pc) => void; onName: (naming: Naming) => void; onGive: (pc: Pc) => void; onRules: (pc: Pc) => void }) {
   const { state, thumbs } = useLive();
   const { busy, run } = useTask();
   const me = state!.people.find((p) => p.id === state!.me)!;
@@ -136,30 +116,49 @@ function Branch({ pc, go, onRemove, onName, onGive }: { pc: Pc; go: (path: strin
   const here = state!.people.filter((p) => p.at?.pc === pc.id);
   const parent = state!.pcs.find((p) => p.id === pc.parent);
   const maker = state!.people.find((p) => p.id === pc.createdBy);
-  const picture = pc.screens.map((s) => thumbs.get(`${pc.id}/${s.screen}`)).find(Boolean);
+  const picture = pc.screens.flatMap((s) => s.parts.map((p) => thumbs.get(`${pc.id}/${s.screen}/${p.part}`))).find(Boolean);
   const on = pc.status === "on";
   const mayChange = me.host || pc.createdBy === me.id;
-  const locked = !pc.mayStart && (pc.status === "off" || pc.status === "error");
+  const locked = !pc.may.start && (pc.status === "off" || pc.status === "error");
+  const there = elsewhere(pc), about = twinText(pc);
+  const [stale, setStale] = useState("");
+  const open = () => {
+    if (there) return void run("join", () => joinThere(pc));
+    if (!pc.twin || on || pc.status === "starting") return go(`/pc/${pc.id}`);
+    void run("open", async () => {
+      try {
+        await api("POST", `pcs/${pc.id}/on`, {});
+      } catch (problem) {
+        if (!(problem as { stale?: boolean }).stale) throw problem;
+        return setStale((problem as Error).message);
+      }
+      go(`/pc/${pc.id}`);
+    });
+  };
   const words = pc.given && !on ? "Handed over. You can delete it here." : locked ? "Off. Ask the host to turn it on." : { on: here.length ? "" : "On, nobody here", off: "Off", starting: "Starting", busy: pc.note, error: pc.note || "Could not start" }[pc.status];
   return (<>
     <li className={pc.parent ? "pc copy-of" : "pc"} data-status={pc.status} style={{ "--maker": maker?.color ?? "var(--line)" } as CSSProperties}>
-      <button type="button" className="glass" disabled={locked} onClick={() => go(`/pc/${pc.id}`)} aria-label={`Open ${pc.name}`}>
+      <button type="button" className="glass" disabled={locked || !!busy} onClick={open} aria-label={`Open ${pc.name}`}>
         {picture && on ? <img src={picture} alt="" /> : pc.status === "starting" && <span className="working" />}
       </button>
       <div className="about">
         <h2>{pc.name}</h2>
         {parent && <p className="quiet">Copy of {parent.name}</p>}
         {here.length ? <p className="faces">{here.map((p) => <Face key={p.id} person={p} />)}<span>{here.map((p) => (p.id === me.id ? "You" : p.name)).join(", ")}</span></p> : <p className="quiet">{words}</p>}
+        {about && <p className="quiet" role="status">{pc.twin!.busy && <span className="working" />} {about}</p>}
         <div className="acts">
-          <button type="button" className={pc.parent ? "" : "main"} disabled={locked} onClick={() => go(`/pc/${pc.id}`)}>{on ? "Open" : "Turn on"}</button>
-          {pc.mayStop && on && <button type="button" className="icon" disabled={!!busy} title="Turn off" aria-label={`Turn off ${pc.name}`} onClick={() => void run("power", () => api("POST", `pcs/${pc.id}/off`))}><Power /></button>}
+          <button type="button" className={pc.parent ? "" : "main"} disabled={locked || !!busy || (pc.twin?.first && !there)} onClick={open}>{there ? "Join" : busy === "open" ? "Turning on" : on ? "Open" : "Turn on"}</button>
+          {pc.may.stop && on && <button type="button" className="icon" disabled={!!busy} title="Turn off" aria-label={`Turn off ${pc.name}`} onClick={() => void run("power", () => api("POST", `pcs/${pc.id}/off`))}><Power /></button>}
           {mayChange && <button type="button" className="icon" title="Rename" aria-label={`Rename ${pc.name}`} onClick={() => onName({ title: "Rename PC", name: pc.name, path: `pcs/${pc.id}` })}><Pencil /></button>}
+          {me.host && !pc.parent && <button type="button" className="icon" title="Settings" aria-label={`Settings of ${pc.name}`} onClick={() => onRules(pc)}><Settings /></button>}
+          {me.host && !pc.parent && <button type="button" className="icon" title="On several computers" aria-label={`Use ${pc.name} on several computers`} onClick={() => onShare(pc)}><MonitorSmartphone /></button>}
           {me.host && <button type="button" className="icon" title="Hand over" aria-label={`Hand over ${pc.name}`} onClick={() => onGive(pc)}><Send /></button>}
           {mayChange && !children.length && <button type="button" className="icon" title="Delete" aria-label={`Delete ${pc.name}`} onClick={() => onRemove(pc)}><Trash2 /></button>}
         </div>
       </div>
     </li>
-    {children.map((c) => <Branch key={c.id} pc={c} go={go} onRemove={onRemove} onName={onName} onGive={onGive} />)}
+    {children.map((c) => <Branch key={c.id} pc={c} go={go} onRemove={onRemove} onName={onName} onGive={onGive} onRules={onRules} onShare={onShare} />)}
+    {stale && <StaleTwin pc={pc} reason={stale} go={go} onClose={() => setStale("")} />}
   </>);
 }
 

@@ -12,7 +12,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
     throw new Error("The host computer cannot be reached. Check that Cloud-PC is still running there.");
   }
   const value = await response.json().catch(() => null);
-  if (!response.ok || value?.error) throw Object.assign(new Error(value?.error ?? "Something went wrong."), { status: response.status });
+  if (!response.ok || value?.error) throw Object.assign(new Error(value?.error ?? "Something went wrong."), { status: response.status, stale: value?.stale === true });
   return value as T;
 }
 

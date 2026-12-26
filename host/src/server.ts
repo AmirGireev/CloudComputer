@@ -2,16 +2,18 @@
 import { createReadStream, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, normalize, sep } from "node:path";
-import { WebSocketServer } from "ws";
-import type { MergeChoice, Settings } from "../../shared/protocol.ts";
+import { createWebSocketStream, WebSocketServer } from "ws";
+import type { MergeChoice, Rules, Settings } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
 import { Helpers } from "./helper.ts";
 import { cleanName, Pcs } from "./pcs.ts";
 import { Rooms } from "./rooms.ts";
 import { SetupState } from "./setup.ts";
 import { Handover } from "./handover.ts";
+import { Peers } from "./peers.ts";
+import { Stale, Twins } from "./twins.ts";
 import { ShareState } from "./sharing.ts";
-import { MOST_PEOPLE, same, Store, type StoredPc, type StoredPerson } from "./store.ts";
+import { MOST_PEOPLE, MOST_SCREENS, same, Store, type StoredPc, type StoredPerson } from "./store.ts";
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2",
@@ -39,6 +41,21 @@ export function createHost(store = new Store(config.data), canAutostart = false)
   const share = new ShareState(wire);
   const helpers = new Helpers(rooms, config.addresses);
   const handover = new Handover(pcs);
+  const peers = new Peers(() => store.identity(), config.bootstrap);
+  const twins = new Twins(store, pcs, peers);
+  const paint = pcs.onChange;
+  pcs.onChange = () => {
+    paint();
+    twins.changed();
+  };
+  twins.onChange = () => rooms.changed();
+  twins.personOf = (request) => personOf(request);
+  twins.address = () => share.address;
+  twins.signIn = (server, channel, person) => {
+    guests.set(channel, person);
+    server.emit("connection", channel);
+  };
+  rooms.twin = (pc) => twins.view(pc);
   rooms.settings = () => ({ ...store.settings, most: setup.most, canAutostart });
   rooms.helper = (person) => helpers.view(person);
   helpers.onChange = () => rooms.changed();
@@ -49,6 +66,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
       store.save();
     }
     rooms.changed();
+    twins.changed();
   };
   setup.onChange = () => rooms.changed();
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1_000_000, perMessageDeflate: false });
@@ -58,7 +76,11 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     return found?.slice(COOKIE.length + 1);
   }
 
-  const personOf = (request: IncomingMessage) => store.personFrom(cookieOf(request));
+  const guests = new WeakMap<object, StoredPerson>();
+  const personOf = (request: IncomingMessage) => {
+    const guest = guests.get(request.socket);
+    return guest ? (store.state.people[guest.id] ?? null) : store.personFrom(cookieOf(request));
+  };
   const sameSite = (request: IncomingMessage) => {
     const origin = request.headers.origin;
     return !origin || (URL.canParse(origin) && new URL(origin).host === request.headers.host);
@@ -120,16 +142,36 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     if (["off", "error"].includes(pcs.state(pc.id).status) && !store.mayStart(person, pc)) throw new Refused(403, `${pc.name} is off. Ask the host to turn it on or to allow you to turn it on.`);
   }
 
-  function changeSettings(body: Record<string, any>) {
+  function requireMay(person: StoredPerson, pc: StoredPc, what: "copy" | "programs" | "invite", text: string) {
+    if (!store.may(person, pc, what)) throw new Refused(403, `The host does not allow guests to ${text} here.`);
+  }
+
+  function numberFrom(value: unknown, low: number, high: number) {
+    const number = Number(value);
+    if (!Number.isInteger(number) || number < low || number > high) throw new Refused(400, `Choose a number from ${low} to ${high}.`);
+    return number;
+  }
+
+  function changeRules(pc: StoredPc, body: Record<string, any>) {
     const most = setup.most.cpus ? setup.most : { memoryGb: 64, cpus: 64 };
-    const limits = { people: [1, MOST_PEOPLE], memoryGb: [2, most.memoryGb], cpus: [1, most.cpus], running: [1, 8] } as const;
-    const next: Partial<Settings> = { ...store.state.settings };
-    for (const name of ["people", "memoryGb", "cpus", "running"] as const) {
-      if (body[name] === undefined) continue;
-      const [low, high] = limits[name], value = Number(body[name]);
-      if (!Number.isInteger(value) || value < low || value > high) throw new Refused(400, `Choose a number from ${low} to ${high}.`);
-      next[name] = value;
+    const limits = { people: [1, MOST_PEOPLE], screens: [1, MOST_SCREENS], memoryGb: [2, most.memoryGb], cpus: [1, most.cpus] } as const;
+    const next: Partial<Rules> = { ...pc.rules };
+    for (const name of ["people", "screens", "memoryGb", "cpus"] as const) if (body[name] !== undefined) next[name] = numberFrom(body[name], limits[name][0], limits[name][1]);
+    for (const name of ["start", "copy", "programs", "invite"] as const) if (typeof body[name] === "boolean") next[name] = body[name];
+    pc.rules = next;
+    if (Array.isArray(body.starts)) {
+      for (const other of Object.values(store.state.people)) {
+        if (other.host || !other.roots.includes(pc.id)) continue;
+        other.starts = [...(other.starts ?? []).filter((root) => root !== pc.id), ...(body.starts.includes(other.id) ? [pc.id] : [])];
+      }
     }
+    store.save();
+    rooms.changed();
+  }
+
+  function changeSettings(body: Record<string, any>) {
+    const next: Partial<Settings> = { ...store.state.settings };
+    if (body.running !== undefined) next.running = numberFrom(body.running, 1, 8);
     if (typeof body.autostart === "boolean" && canAutostart) next.autostart = body.autostart;
     store.state.settings = next;
     store.save();
@@ -203,20 +245,14 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     if (area === "settings" && method === "PATCH") {
       requireHost(person);
       changeSettings(await bodyOf(request));
-      await pcs.applyLimits();
       return reply(response, 200, {});
     }
     if (area === "people") {
       requireHost(person);
       const other = Object.hasOwn(store.state.people, id) ? store.state.people[id] : undefined;
       if (!other || other.host) throw new Refused(404, "This person is not here.");
-      if (method === "PATCH") {
-        other.mayStart = (await bodyOf(request)).mayStart === true;
-        store.save();
-        rooms.changed();
-        return reply(response, 200, {});
-      }
       if (method !== "DELETE") throw new Refused(404, "Not found.");
+      twins.removePerson(other);
       delete store.state.people[id];
       store.save();
       helpers.removeKey(id);
@@ -236,7 +272,8 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     }
     if (id === "take" && method === "POST") {
       requireHost(person);
-      return reply(response, 200, await handover.take(String((await bodyOf(request)).link ?? ""), person.id));
+      const link = String((await bodyOf(request)).link ?? "");
+      return reply(response, 200, await (twins.isCode(link) ? twins.join(link, person.id) : handover.take(link, person.id)));
     }
     const pc = requirePc(person, id);
     const owner = store.owns(person, pc);
@@ -250,6 +287,13 @@ export function createHost(store = new Store(config.data), canAutostart = false)
       await pcs.remove(id);
       return reply(response, 200, {});
     }
+    if (action === "rules" && method === "PATCH") {
+      requireHost(person);
+      changeRules(pcs.get(pc.root), await bodyOf(request));
+      await pcs.applyLimits(pc.root);
+      return reply(response, 200, {});
+    }
+    if (action === "link") requireMay(person, pc, "invite", "invite others");
     if (action === "link" && method === "GET") return reply(response, 200, { link: share.link(pcs.get(pc.root).invite) });
     if (action === "link" && method === "POST") {
       requireHost(person);
@@ -265,10 +309,24 @@ export function createHost(store = new Store(config.data), canAutostart = false)
       requireHost(person);
       return reply(response, 200, { link: share.link(handover.offer(id), "give") });
     }
+    if (action === "twin") {
+      requireHost(person);
+      if (method === "POST" && extra === "join") return reply(response, 200, { port: await twins.door(id), twin: pc.twin?.id });
+      if (method === "POST") return reply(response, 200, { code: await twins.offer(id) });
+      if (method === "DELETE") await twins.removeMember(id, extra);
+      return reply(response, 200, {});
+    }
+    if (action === "screens" && method === "DELETE") {
+      await rooms.closeScreen(id, Number(extra), person, parts[4] === undefined ? undefined : Number(parts[4]));
+      return reply(response, 200, {});
+    }
+    if (action === "branch") requireMay(person, pc, "copy", "make copies");
+    if (action === "merge" && !owner) requireMay(person, pc, "copy", "bring copies back");
+    if (action === "programs" && method === "POST") requireMay(person, pc, "programs", "add programs");
     requireStart(person, pc);
     if (action === "merge" && pc.parent) requireStart(person, pcs.get(pc.parent));
     if (action === "on" && method === "POST") {
-      await pcs.on(id);
+      await pcs.on(id, (await bodyOf(request)).anyway === true && person.host);
       return reply(response, 200, {});
     }
     if (action === "branch" && method === "POST") {
@@ -280,10 +338,6 @@ export function createHost(store = new Store(config.data), canAutostart = false)
       const body = await bodyOf(request);
       const choices = Object.fromEntries(Object.entries(body.choices ?? {}).filter(([, v]) => ["ours", "theirs", "both"].includes(v as string))) as Record<string, MergeChoice>;
       return reply(response, 200, await pcs.applyMerge(id, String(body.id), choices));
-    }
-    if (action === "screens" && method === "DELETE") {
-      await rooms.closeScreen(id, Number(extra), person);
-      return reply(response, 200, {});
     }
     if (action === "programs") {
       const agent = await pcs.on(id);
@@ -345,13 +399,15 @@ export function createHost(store = new Store(config.data), canAutostart = false)
           signIn(response, request, store.addPerson("Host", true).cookie);
         }
         response.writeHead(303, { Location: "/" }).end();
+      } else if (url.pathname.startsWith("/twin/")) {
+        response.writeHead(302, { Location: `/pc/${twins.localId(url.pathname.slice(6)) ?? ""}${url.search}` }).end();
       } else if (url.pathname.startsWith("/api/")) await api(request, response, url);
       else if (request.method === "GET") sendPage(url.pathname, response);
       else response.writeHead(405).end();
     } catch (problem) {
       if (response.headersSent && !waiting) return void response.destroy();
       const known = problem instanceof Refused;
-      reply(response, known ? problem.status : 409, { error: (problem as Error).message });
+      reply(response, known ? problem.status : 409, { error: (problem as Error).message, ...(problem instanceof Stale && { stale: true }) });
     } finally {
       clearInterval(beat);
       if (!request.complete) request.resume();
@@ -362,6 +418,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     server.on("request", (request, response) => void handle(request, response));
     server.requestTimeout = 0;
     server.on("upgrade", (request, socket, head) => {
+      if (request.url === "/peer") return void sockets.handleUpgrade(request, socket, head, (ws) => void peers.wrap(createWebSocketStream(ws), false));
       const person = personOf(request);
       if (request.url !== "/live" || !request.headers.origin || !sameSite(request) || !person) return void socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
       sockets.handleUpgrade(request, socket, head, (ws) => rooms.connect(ws, person));
@@ -370,5 +427,6 @@ export function createHost(store = new Store(config.data), canAutostart = false)
 
   const server = createServer();
   wire(server);
-  return { server, store, setup, pcs, rooms, share, helpers, handover };
+  twins.web = server;
+  return { server, store, setup, pcs, rooms, share, helpers, handover, peers, twins };
 }

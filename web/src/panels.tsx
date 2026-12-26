@@ -19,7 +19,7 @@ function Code({ text }: { text: string }) {
   return <svg className="code" role="img" aria-label="Code to open the link with a phone camera" viewBox={`-3 -3 ${size + 6} ${size + 6}`} shapeRendering="crispEdges"><path d={dots} /></svg>;
 }
 
-function CopyLink({ link, label }: { link: string; label: string }) {
+export function CopyLink({ link, label }: { link: string; label: string }) {
   const [copied, setCopied] = useState(false);
   const box = useRef<HTMLInputElement>(null);
   const copy = async () => {
@@ -79,13 +79,11 @@ export function Invite({ pc, onClose }: { pc: Pc; onClose: () => void }) {
         <ul className="rows">
           {others.map((p) => (
             <li key={p.id}><Face person={p} /><span>{p.name}<small>{p.online ? "Here now" : "Not here"}</small></span>
-              {sharing && !p.host && <label className="switch"><input type="checkbox" checked={p.mayStart} onChange={(e) => void run("start", () => api("PATCH", `people/${p.id}`, { mayStart: e.target.checked }))} />May turn it on</label>}
               {sharing && !p.host && <button type="button" onClick={() => void run("remove", () => api("DELETE", `people/${p.id}`))}><UserMinus />Remove</button>}
             </li>
           ))}
         </ul>
       )}
-      {sharing && others.some((p) => !p.host) && <p className="quiet">Who may turn it on can work here without you, as long as this computer and Cloud-PC are running.</p>}
       {sharing && <footer><button type="button" onClick={() => void run("renew", () => api("POST", `pcs/${pc.root}/link`)).then((ok) => ok && live.toast("The old link no longer works"))}><RefreshCw />Replace link</button></footer>}
     </Panel>
   );
@@ -116,20 +114,20 @@ export function HandOver({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   );
 }
 
-export function TakeOver({ onClose, onDone }: { onClose: () => void; onDone: (id: string) => void }) {
+export function TakeOver({ onClose, onDone }: { onClose: () => void; onDone: (id: string, shared: boolean) => void }) {
   const [link, setLink] = useState("");
   const file = useRef<HTMLInputElement>(null);
   const { busy, run } = useTask();
   const take = (name: string, path: string, body: object) => run(name, async () => {
     const { id, failed } = await api<{ id: string; failed: string[] }>("POST", path, body);
     if (failed.length) live.toast(`Could not install again: ${failed.join(", ")}`, "problem");
-    onDone(id);
+    onDone(id, link.trim().startsWith("cloud-pc-"));
   });
   return (
     <Panel title="Take over a PC" onClose={onClose}>
       <form onSubmit={(e) => (e.preventDefault(), void take("link", "pcs/take", { link }))}>
-        <label>Handover link from the other person<input data-first required value={link} placeholder="https://" onChange={(e) => setLink(e.target.value)} /></label>
-        <footer><button type="submit" className="main" disabled={!!busy || !link.trim()}>{busy === "link" ? "Copying the PC" : "Take it over"}</button></footer>
+        <label>Link or code from the other person<input data-first required value={link} placeholder="https:// or cloud-pc-" onChange={(e) => setLink(e.target.value)} /></label>
+        <footer><button type="submit" className="main" disabled={!!busy || !link.trim()}>{busy === "link" ? "Connecting" : "Take it over"}</button></footer>
       </form>
       {busy && <p className="quiet" role="status"><span className="working" /> This takes a few minutes, depending on how much is on the PC. Leave this window open.</p>}
       <fieldset>
@@ -210,7 +208,8 @@ const PROGRAMS: [string, string, string[]][] = [
   ["Go", "Go compiler and tools", ["golang"]],
   ["Rust", "Rust compiler and Cargo", ["rustc", "cargo"]],
   ["PHP", "PHP and Composer", ["php-cli", "composer"]],
-  ["Chrome", "Google's browser, to test your website", ["google-chrome-stable"]],
+  ["Chrome", "Google's browser", ["google-chrome-stable"]],
+  ["Firefox", "Mozilla's browser, to test your website", ["firefox-esr"]],
   ["WordCraft", "Word documents", ["wordcraft"]],
   ["GridCraft", "Excel spreadsheets", ["gridcraft"]],
   ["DeckCraft", "PowerPoint slides", ["deckcraft"]],
@@ -287,6 +286,8 @@ export function MergeBranch({ pc, parent, onClose, onDone }: { pc: Pc; parent: P
   const clear = plan?.files.filter((f) => f.action !== "conflict") ?? [];
   const open = conflicts.filter((f) => !choices[f.path]).length;
   const nothing = plan && !plan.files.length && !plan.programs.length;
+  const all = (side: MergeChoice) => setChoices(Object.fromEntries(conflicts.map((f) => [f.path, side !== "both" ? side : f.oursGone ? "theirs" : f.theirsGone ? "ours" : "both"])));
+  const main = parent.parent ? "the original" : "the main PC";
   const merge = () => run("merge", async () => {
     const { counts, skipped, installed, failed } = await api<MergeResult>("POST", `pcs/${pc.id}/merge`, { id: plan!.id, choices });
     const files = Object.values(counts).reduce((a, b) => a + b, 0);
@@ -297,15 +298,27 @@ export function MergeBranch({ pc, parent, onClose, onDone }: { pc: Pc; parent: P
   });
 
   return (
-    <Panel title={`Bring changes back to ${parent.name}`} onClose={onClose} wide>
+    <Panel title="Bring changes back" onClose={onClose} wide>
+      <p>From the copy <strong>{pc.name}</strong> into {main} <strong>{parent.name}</strong>.</p>
       {!plan && !problem && <p className="quiet" role="status"><span className="working" /> Comparing both PCs</p>}
       {problem && <p className="warn">{problem}</p>}
       {nothing && <p>Both PCs have the same files and programs. There is nothing to bring back.</p>}
+      {conflicts.length > 0 && (
+        <fieldset>
+          <legend>{count(conflicts.length, "file was", "files were")} changed on both sides</legend>
+          <div className="actions">
+            <button type="button" onClick={() => all("both")}>Keep both for all</button>
+            <button type="button" onClick={() => all("ours")}>Keep all from {main}</button>
+            <button type="button" onClick={() => all("theirs")}>Keep all from the copy</button>
+          </div>
+          <small>You can still change single files below.</small>
+        </fieldset>
+      )}
       {conflicts.map((file) => (
         <fieldset key={file.path} className="conflict">
           <legend>{short(file.path)}</legend>
           <div className="sides">
-            {([["ours", parent.name, file.ours, file.oursGone], ["theirs", pc.name, file.theirs, file.theirsGone]] as const).map(([side, name, text, gone]) => (
+            {([["ours", main, file.ours, file.oursGone], ["theirs", "the copy", file.theirs, file.theirsGone]] as const).map(([side, name, text, gone]) => (
               <label key={side} data-chosen={choices[file.path] === side}>
                 <span><input type="radio" name={file.path} checked={choices[file.path] === side} onChange={() => setChoices({ ...choices, [file.path]: side })} />Use the one from {name}</span>
                 <pre>{gone ? "Deleted here" : text ?? "No preview for this kind of file"}</pre>

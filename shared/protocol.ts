@@ -8,19 +8,45 @@ export interface Person {
   name: string;
   color: string;
   host: boolean;
-  mayStart: boolean;
+  starts: string[];
+  uses: string[];
   online: boolean;
-  at: { pc: string; screen: number } | null;
+  at: { pc: string; screen: number; part: number } | null;
+}
+
+export interface Part {
+  part: number;
+  width: number;
+  height: number;
 }
 
 export interface ScreenInfo {
   screen: number;
   person: string;
-  width: number;
-  height: number;
+  parts: Part[];
   phone: boolean;
   watchOnly: boolean;
-  second: { width: number; height: number } | null;
+}
+
+export interface Rules {
+  people: number;
+  screens: number;
+  memoryGb: number;
+  cpus: number;
+  start: boolean;
+  copy: boolean;
+  programs: boolean;
+  invite: boolean;
+}
+
+export interface Twin {
+  mine: boolean;
+  first: boolean;
+  busy: string;
+  at: number;
+  beside: string[];
+  problem: string;
+  others: { key: string; name: string; online: boolean; on: boolean }[];
 }
 
 export interface Pc {
@@ -33,15 +59,13 @@ export interface Pc {
   createdBy: string;
   createdAt: number;
   screens: ScreenInfo[];
-  mayStart: boolean;
-  mayStop: boolean;
+  rules: Rules;
+  may: { start: boolean; stop: boolean; copy: boolean; programs: boolean; invite: boolean };
   given: boolean;
+  twin: Twin | null;
 }
 
 export interface Settings {
-  people: number;
-  memoryGb: number;
-  cpus: number;
   running: number;
   autostart: boolean;
 }
@@ -114,14 +138,14 @@ export interface Helper {
 }
 
 export type ToServer =
-  | { t: "enter"; pc: string; width: number; height: number; phone: boolean; second?: boolean }
-  | { t: "view"; pc: string; screen: number; second?: boolean }
+  | { t: "enter"; pc: string; width: number; height: number; phone: boolean; part?: number | "new" }
+  | { t: "view"; pc: string; screen: number; part?: number; side?: boolean }
   | { t: "away" }
   | { t: "codec"; codec: Codec }
   | { t: "sound"; on: boolean }
   | { t: "thumbs"; on: boolean }
   | { t: "size"; width: number; height: number }
-  | { t: "pointer"; x: number; y: number; buttons: number; second?: boolean }
+  | { t: "pointer"; x: number; y: number; buttons: number; part?: number }
   | { t: "key"; sym: number; down: boolean }
   | { t: "paste"; text: string }
   | { t: "keyframe" }
@@ -129,11 +153,11 @@ export type ToServer =
 
 export type ToClient =
   | { t: "state"; me: string; people: Person[]; pcs: Pc[]; invites: Record<string, string>; sharing: Sharing | null; settings: HostSettings | null; helper: Helper | null }
-  | { t: "at"; pc: string; screen: number; second: boolean; width: number; height: number }
+  | { t: "at"; pc: string; screen: number; part: number; width: number; height: number }
   | { t: "lost"; reason: string }
   | { t: "size"; width: number; height: number }
   | { t: "shape"; x: number; y: number; png: string }
   | { t: "cursors"; list: { person: string; x: number; y: number; down: boolean }[] }
   | { t: "clip"; text: string }
-  | { t: "thumb"; pc: string; screen: number; jpg: string }
+  | { t: "thumb"; pc: string; screen: number; part: number; jpg: string }
   | { t: "problem"; text: string };
