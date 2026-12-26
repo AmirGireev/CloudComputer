@@ -8,5 +8,8 @@ contextBridge.exposeInMainWorld("cloudpc", {
   showing: (on) => ipcRenderer.send("showing", on),
   pointers: (list) => ipcRenderer.send("pointers", list),
   onMouse: (moved) => void ipcRenderer.on("mouse", (_event, mouse) => moved(mouse)),
+  news: () => ipcRenderer.invoke("news"),
+  update: () => ipcRenderer.send("update"),
+  onNews: (changed) => void ipcRenderer.on("news", (_event, news) => changed(news)),
   onStop: (stop) => void ipcRenderer.on("stop", () => stop()),
 });

@@ -6,6 +6,7 @@ import { api } from "./api.ts";
 import { Backdrop } from "./backdrop.tsx";
 import { andList } from "./explain.ts";
 import { useLive, type State } from "./live.ts";
+import { UpdateBar } from "./news.tsx";
 import { HandOver, TakeOver } from "./panels.tsx";
 import { Face, Panel, useTask } from "./parts.tsx";
 import { AppSettings, PcSettings, RuleFields } from "./rules.tsx";
@@ -59,6 +60,7 @@ export function Home({ go }: { go: (path: string) => void }) {
           </>}
         </div>
       </header>
+      <UpdateBar />
       {me.host && setup && !linux && <SetupSteps setup={setup} onWake={() => void run("wake", async () => setSetup(await api<Setup>("POST", "setup/docker")))} onBuild={() => void run("build", async () => setSetup(await api<Setup>("POST", "setup")))} />}
       {me.host && setup && !linux && !roots.length && bridge && <button type="button" className="instead" onClick={() => setAdding(true)}><Monitor />Share this Windows PC instead</button>}
       {linux && !roots.length && (

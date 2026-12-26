@@ -10,6 +10,11 @@ export interface Source {
   whole: boolean;
 }
 
+export interface News {
+  current: string;
+  update: { version: string; state: "found" | "loading" | "failed"; progress: number } | null;
+}
+
 interface AppBridge {
   sources(): Promise<Source[]>;
   choose(id: string): Promise<void>;
@@ -17,6 +22,9 @@ interface AppBridge {
   showing(on: boolean): void;
   pointers(list: Pointer[]): void;
   onMouse(moved: (mouse: { x: number; y: number; down: boolean }) => void): void;
+  news(): Promise<News | null>;
+  update(): void;
+  onNews(changed: (news: News) => void): void;
   onStop(stop: () => void): void;
 }
 

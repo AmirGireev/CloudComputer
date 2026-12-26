@@ -328,3 +328,6 @@ summary { cursor: pointer; font-weight: 600; }
 .carried { position: fixed; z-index: 20; display: flex; align-items: center; gap: .5rem; max-width: 22rem; padding: .5rem .8rem; border-radius: 8px; background: #2f1f36; color: #fff; font-size: .9rem; font-weight: 600; pointer-events: none; translate: -50% 1.2rem; }
 .carried[data-low="true"] { translate: -50% calc(-100% - 1rem); }
 .carried svg { width: 1.1rem; }
+.update { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem 1.4rem; padding: .8rem .9rem .8rem 1.3rem; border-radius: 14px; background: var(--panel); font-weight: 600; }
+.update small { font-weight: 400; }
+.update progress { flex: 1; max-width: 16rem; }

@@ -5,6 +5,7 @@ import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, Notificatio
 import { freeName } from "../shared/names.ts";
 import { drawPointers, hidePointers } from "./overlay.ts";
 import { aim, ownMouse, steer } from "./steer.ts";
+import { installUpdate, loadUpdate, update, watchUpdates } from "./update.ts";
 
 type FromHost = { t: "ready"; link: string } | { t: "failed"; text: string } | { t: "status"; running: number; shared: boolean; autostart: boolean } | { t: "done" };
 
@@ -17,7 +18,7 @@ let host: UtilityProcess | null = null;
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let offered: DesktopCapturerSource[] = [], chosen: DesktopCapturerSource | null = null;
-let link = "", running = 0, shared = false, showing = false, quitting = false, told = false;
+let link = "", running = 0, shared = false, showing = false, quitting = false, updating = false, told = false;
 
 app.setName("Cloud-PC");
 app.setPath("userData", process.env.CLOUDPC_APP_DATA ?? join(app.getPath("appData"), "Cloud-PC"));
@@ -36,7 +37,10 @@ function startHost() {
       if (app.isPackaged && app.getLoginItemSettings({ args: ["--hidden"] }).openAtLogin !== message.autostart) app.setLoginItemSettings({ openAtLogin: message.autostart, args: ["--hidden"] });
       drawTray();
     } else if (message.t === "failed") fail(message.text);
-    else app.exit();
+    else if (updating) {
+      installUpdate();
+      setTimeout(() => app.exit(), 15_000);
+    } else app.exit();
   });
   host.on("exit", () => {
     if (quitting) app.exit();
@@ -121,6 +125,8 @@ function answerPage() {
     }
     drawTray();
   });
+  ipcMain.handle("news", (event) => (trusted(event) ? { current: app.getVersion(), update: update() } : null));
+  ipcMain.on("update", (event) => trusted(event) && void renew());
   session.defaultSession.setDisplayMediaRequestHandler((request, answer) => {
     const source = chosen;
     chosen = null;
@@ -156,21 +162,33 @@ function drawTray() {
     { label: "Open Cloud-PC", click: openWindow },
     { label: state, enabled: false },
     ...(showing ? [{ label: "Stop showing my PC", click: () => win?.webContents.send("stop") }] : []),
+    ...(update() ? [{ label: `Update to ${update()!.version}`, enabled: update()!.state !== "loading", click: () => void renew() }] : []),
     { type: "separator" },
     { label: running ? "Turn off all PCs and quit" : "Quit", click: () => void quit() },
   ]));
 }
 
+async function agreed(message: string, detail: string, yes: string, no: string) {
+  return (await dialog.showMessageBox({ type: "question", title: "Cloud-PC", message, detail, buttons: [yes, no], defaultId: 1, cancelId: 1 })).response === 0;
+}
+
+async function renew() {
+  const known = update();
+  if (!known || known.state === "loading" || quitting) return;
+  if ((running || shared || showing) && !(await agreed(`Update to ${known.version} now?`, "All PCs turn off and nobody can reach you until Cloud-PC opens again. Files stay saved.", "Update now", "Later"))) return;
+  if (await loadUpdate()) leave(true);
+}
+
 async function quit() {
   if (quitting) return;
-  if (running) {
-    const { response } = await dialog.showMessageBox({
-      type: "question", title: "Cloud-PC", message: `Turn off ${running === 1 ? "the PC" : `${running} PCs`} and quit?`,
-      detail: "Files stay saved. Open windows close for everyone.", buttons: ["Turn off and quit", "Keep running"], defaultId: 1, cancelId: 1,
-    });
-    if (response !== 0) return;
-  }
+  if (running && !(await agreed(`Turn off ${running === 1 ? "the PC" : `${running} PCs`} and quit?`, "Files stay saved. Open windows close for everyone.", "Turn off and quit", "Keep running"))) return;
+  leave();
+}
+
+function leave(renewing = false) {
+  if (quitting) return;
   quitting = true;
+  updating = renewing;
   win?.hide();
   tray?.setToolTip("Cloud-PC is turning off");
   host?.postMessage("quit");
@@ -189,5 +207,11 @@ else {
     tray.on("click", openWindow);
     drawTray();
     startHost();
+    if (app.isPackaged) {
+      watchUpdates((news) => {
+        win?.webContents.send("news", { current: app.getVersion(), update: news });
+        drawTray();
+      });
+    }
   });
 }

@@ -21,6 +21,7 @@
     "installer": "node app/tunnel.mjs && npm run build:app --silent && electron-builder --win"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "hyperdht": "^6.37.0",
     "koffi": "^3.5.1"
   },
