@@ -29,7 +29,8 @@ host.server.listen(config.port, "127.0.0.1", async () => {
   host.share.clear();
   if (reopen) await host.share.setHome(true).catch(() => {});
   await host.setup.check();
-  if (app && host.setup.state.docker === "off") host.setup.wake();
+  const pcs = Object.values(host.store.state.pcs);
+  if (app && host.setup.state.docker === "off" && (!pcs.length || pcs.some((pc) => !pc.own))) host.setup.wake();
   if (host.setup.state.docker === "ready") await host.pcs.recover().catch((problem) => console.error(problem.message));
   host.twins.start();
 });
@@ -43,7 +44,7 @@ if (app) {
   }, 1000).unref();
   app.on("message", async ({ data }) => {
     if (data !== "quit") return;
-    if (host.share.state.internet !== "off") host.share.clear();
+    host.share.end();
     await Promise.allSettled(host.pcs.running().map((id) => host.pcs.off(id)));
     await host.pcs.restAll();
     await host.peers.tell();
@@ -53,7 +54,7 @@ if (app) {
 
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   process.on(signal, () => {
-    if (host.share.state.internet !== "off") host.share.clear();
+    host.share.end();
     process.exit(0);
   });
 }

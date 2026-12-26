@@ -18,7 +18,7 @@
     "test:agent": "docker run --rm -v ./image/agent:/opt/cloudpc/agent:ro -v ./image/test:/test:ro --entrypoint python3 cloudpc/pc:dev -m unittest discover -s /test",
     "build:app": "npm run build && vite build app",
     "app": "npm run build:app --silent && electron .",
-    "installer": "npm run build:app --silent && electron-builder --win"
+    "installer": "node app/tunnel.mjs && npm run build:app --silent && electron-builder --win"
   },
   "dependencies": {
     "hyperdht": "^6.37.0",
@@ -76,6 +76,10 @@
         "from": "web/dist",
         "to": "web/dist"
       }
+      },
+      {
+        "from": "tunnel",
+        "to": "tunnel"
     ],
     "electronLanguages": [
       "en-US",

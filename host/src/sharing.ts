@@ -1,13 +1,27 @@
 // Opens the host to the home network or, only when asked, to the internet.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { networkInterfaces } from "node:os";
+import { join } from "node:path";
 import type { Sharing } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
 import { docker, dockerEnv } from "./docker.ts";
 
 // Two hosts on one computer must not switch off each other's link.
 const TUNNEL = config.port === 4700 ? "cloudpc-tunnel" : `cloudpc-tunnel-${config.port}`;
+const NOTE = join(config.data, "tunnel.pid");
+const direct = existsSync(config.tunnel);
+const removeContainer = () => spawnSync("docker", ["rm", "-f", TUNNEL], { windowsHide: true, stdio: "ignore", timeout: 8000, env: dockerEnv() });
+
+function launch() {
+  const tunnel = (host: string) => ["tunnel", "--no-autoupdate", "--url", `http://${host}:${config.port}`];
+  const options = { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] as ["ignore", "ignore", "pipe"] };
+  if (!direct) return spawn("docker", ["run", "--rm", "--name", TUNNEL, "cloudflare/cloudflared:latest", ...tunnel("host.docker.internal")], { ...options, env: dockerEnv() });
+  const child = spawn(config.tunnel, tunnel("127.0.0.1"), options);
+  if (child.pid) writeFileSync(NOTE, String(child.pid));
+  return child;
+}
 
 export class ShareState {
   state: Sharing = { home: false, internet: "off", problem: "" };
@@ -46,8 +60,7 @@ export class ShareState {
     if (!on) return this.stop();
     if (this.tunnel) return;
     this.set({ internet: "starting", problem: "" });
-    const args = ["run", "--rm", "--name", TUNNEL, "cloudflare/cloudflared:latest", "tunnel", "--no-autoupdate", "--url", `http://host.docker.internal:${config.port}`];
-    const child = spawn("docker", args, { windowsHide: true, stdio: ["ignore", "ignore", "pipe"], env: dockerEnv() });
+    const child = launch();
     this.tunnel = child;
     let tail = "";
     child.stderr.on("data", (part: Buffer) => {
@@ -67,8 +80,20 @@ export class ShareState {
     });
   }
 
+  // A link that outlived its host would stay open, and versions before 1.1 ran it in Docker.
   clear() {
-    spawnSync("docker", ["rm", "-f", TUNNEL], { windowsHide: true, stdio: "ignore", timeout: 8000, env: dockerEnv() });
+    if (existsSync(NOTE)) {
+      spawnSync("taskkill", ["/F", "/PID", String(Number(readFileSync(NOTE, "utf8"))), "/FI", "IMAGENAME eq cloudflared.exe"], { windowsHide: true, stdio: "ignore", timeout: 8000 });
+      rmSync(NOTE, { force: true });
+    }
+    removeContainer();
+  }
+
+  end() {
+    if (!this.tunnel) return;
+    if (!direct) removeContainer();
+    this.tunnel.kill();
+    rmSync(NOTE, { force: true });
   }
 
   stop() {
@@ -76,7 +101,11 @@ export class ShareState {
     this.tunnel = null;
     this.address = "";
     this.set({ internet: "off", problem: "" });
-    if (child) void docker(["rm", "-f", TUNNEL]).catch(() => {}).finally(() => child.kill());
+    if (!child) return;
+    if (direct) {
+      child.kill();
+      rmSync(NOTE, { force: true });
+    } else void docker(["rm", "-f", TUNNEL]).catch(() => {}).finally(() => child.kill());
   }
 
   private set(change: Partial<Sharing>) {

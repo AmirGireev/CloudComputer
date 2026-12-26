@@ -10,6 +10,7 @@ export const config = {
   data: process.env.CLOUDPC_DATA ?? resolve(root, "data"),
   web: resolve(root, "web/dist"),
   image: resolve(root, "image"),
+  tunnel: resolve(root, "tunnel/cloudflared.exe"),
   port: number("CLOUDPC_PORT", 4700),
   homePort: number("CLOUDPC_HOME_PORT", 4701),
   memoryGb: number("CLOUDPC_MEMORY_GB", Math.max(2, Math.min(8, Math.floor((totalmem() / 2 ** 30) * 0.35)))),
