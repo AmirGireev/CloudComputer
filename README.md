@@ -26,7 +26,7 @@ npm start
 - **Try things in a copy.** A copy has all files and programs. Bringing it back shows every changed file and new program, and asks when both sides changed the same lines.
 - **Second monitor.** **Add screen** opens a second window. Drag it to your other monitor and move programs between the two.
 - **Phone.** The same link works on a phone, with its own layout and keyboard.
-- **Tools for coding.** VS Code, Node.js, Python and Git are installed, with [ArtCraft](https://getartcraft.com) programs for documents, spreadsheets, slides and PDF files. Java, C and C++, Go, Rust, PHP, Chrome and more are one click away.
+- **Tools for coding.** VS Code, Node.js, Python and Git are installed, with [ArtCraft](https://getartcraft.com) programs for documents, spreadsheets, slides and PDF files. Java, C and C++, Go, Rust, PHP, Firefox and more are one click away.
 - **Files.** Upload and download files or whole folders, or drag them in.
 - **Work without the host.** Under **Invite** the host can allow people to turn a PC on. The host's computer and Cloud-PC still have to run, so there is a setting to start it with Windows.
 - **Hand it over.** A one-time link moves a whole PC to someone else's Cloud-PC. Or save it as a file and open that somewhere else.
