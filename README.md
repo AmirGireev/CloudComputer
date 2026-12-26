@@ -26,17 +26,18 @@ npm start
 - **Try things in a copy.** A copy has all files and programs. Bringing it back explains in plain words what is different: the sentences that changed in a document, the cells in a table, both versions of a picture, new programs by name. It only asks when both sides changed the same place. You can decide for each file or for all at once. Settings and logs of programs stay as they are. Two copies can be merged with each other too, and every merge can be undone.
 - **Go back in time.** The PC saves itself every 5 minutes when something changed. **History** shows the moments with a picture and what would change. Going back can be undone as well.
 - **More screens.** **Add screen** gives you up to four. They lie on one pile at the bottom, point at it to choose. **Others can only watch** counts for one screen at a time. The whole row can be folded away.
-- **Your own computer as a screen.** **My own PC** shows your real computer, or one window of it, to the others on the PC. At first they only watch. From the Windows app you can let single people use your mouse and keyboard, and one click ends it. In a normal browser others can only watch.
+- **Your own computer as a screen.** **My own PC** shows your real computer, or one window of it, to the others on the PC. At first they only watch. From the Windows app you can let single people use your mouse and keyboard, and one click ends it. Everyone's pointer is visible on it. In a normal browser others can only watch.
+- **A Windows PC as a Cloud-PC.** In the Windows app, **New PC** also offers **This Windows PC**. Friends join it by link, without Docker, Linux or extra memory. It has no copies, no history and no separate screens.
 - **Watch and work side by side.** Drag any screen out of the bottom row. It becomes a small live window, or a window of its own for your second monitor.
 - **Phone.** The same link works on a phone, with its own layout and keyboard.
 - **Tools for coding.** VS Code, Node.js, Python, Git, the GitHub command line and SSH are installed, with [ArtCraft](https://getartcraft.com) programs for documents, spreadsheets, slides and PDF files. Chrome, VLC and a program for ZIP, RAR and 7z are installed too. Firefox, Java, C and C++, Go, Rust, PHP and more are one click away, and so are the apps of Claude and ChatGPT. Gemini has no Linux app, so it opens in a Chrome window of its own.
 - **Find everything.** The magnifying glass at the bottom searches all installed programs and your files.
-- **Files.** Upload and download files or whole folders, or drag them in. Drag a file from the desktop of the PC out of the picture to save it on your computer, or onto another screen in the row.
-- **Graphics card.** If the computer of the host has a suitable card, the host can switch on **Use graphics card** for a PC. Browser games and 3D pages run smoothly then. The card can also send the picture, which takes work off the processor.
+- **Files.** Upload and download files or whole folders, or drag them in. Cloud-PC asks before it copies, and you can cancel and keep working meanwhile. Drag a file from the desktop of the PC out of the picture to save it on your computer, or onto another screen in the row.
+- **Graphics card.** If the computer of the host has a suitable card, the host can switch on **Use it for games and 3D** for a PC. Browser games and 3D pages run smoothly then. The card can also send the picture, which takes work off the processor.
 - **Work without the host.** Under **Invite** the host can allow people to turn a PC on. The host's computer and Cloud-PC still have to run, so there is a setting to start it with Windows.
 - **One PC on several computers.** Give a friend a one-time code, and the PC is on their computer too. Either of you can start it, even when the other computer is off.
 - **Hand it over.** A one-time link moves a whole PC to someone else's Cloud-PC. Or save it as a file and open that somewhere else.
-- **Settings for each PC.** The host can remove people and decides how many people and screens it has, how much memory and processor it may use, and whether guests may make copies, add programs, invite others or turn it on.
+- **Settings for each PC.** The host can remove people and decides how many people it has, how many screens each guest may open and how many copies there may be (both down to none), how much memory and processor it may use, and whether guests may add programs, invite others or turn it on. All of it can be set when the PC is created.
 
 ## Ask an AI
 
@@ -115,7 +116,7 @@ npm run test:live
 ## Limits
 
 - Linux only, Windows programs do not run.
-- Without **Use graphics card**, 3D games and long HD videos are slow. The switch needs Docker Desktop on Windows and was tested with an NVIDIA card.
+- Without the graphics card, 3D games and long HD videos are slow. The switch needs Docker Desktop on Windows and was tested with an NVIDIA card.
 - The PC is only reachable while a computer that has it is on and Cloud-PC runs.
 - Everyone who opens VS Code needs about 1 GB of memory.
 - PCs made with an older version keep their programs and icons. New programs can be added with one click.
