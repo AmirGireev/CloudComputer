@@ -1,11 +1,12 @@
-// Holds the windows for inviting, files, programs, branching and merging.
-import { ArrowUp, Check, Copy, Download, File as FileIcon, Folder, RefreshCw, Save, Upload, UserMinus } from "lucide-react";
+// Holds the windows for inviting, handing over, files, programs, branching and merging.
+import { ArrowUp, Check, Copy, Download, File as FileIcon, Folder, FolderOpen, FolderUp, RefreshCw, Save, Upload, UserMinus } from "lucide-react";
 import qrcode from "qrcode-generator";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FileList, MergeChoice, MergeFile, MergePlan, MergeResult, Pc } from "../../shared/protocol.ts";
-import { api, errorText, upload } from "./api.ts";
+import type { FileList, MergeChoice, MergeFile, MergePlan, MergeResult, Pc, Sharing } from "../../shared/protocol.ts";
+import { api, errorText } from "./api.ts";
 import { live, useLive } from "./live.ts";
 import { Face, Panel, sizeText, useTask } from "./parts.tsx";
+import { picked, useUploads } from "./uploads.tsx";
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -18,20 +19,9 @@ function Code({ text }: { text: string }) {
   return <svg className="code" role="img" aria-label="Code to open the link with a phone camera" viewBox={`-3 -3 ${size + 6} ${size + 6}`} shapeRendering="crispEdges"><path d={dots} /></svg>;
 }
 
-export function Invite({ pc, onClose }: { pc: Pc; onClose: () => void }) {
-  const { state } = useLive();
-  const [link, setLink] = useState("");
+function CopyLink({ link, label }: { link: string; label: string }) {
   const [copied, setCopied] = useState(false);
-  const { busy, run } = useTask();
   const box = useRef<HTMLInputElement>(null);
-  const sharing = state!.sharing;
-  const others = state!.people.filter((p) => p.id !== state!.me && (!p.host || p.online) && (p.online || !p.host));
-  const token = state!.invites[pc.root];
-
-  useEffect(() => {
-    void run("load", async () => setLink((await api<{ link: string }>("GET", `pcs/${pc.id}/link`)).link));
-  }, [pc.id, token, sharing?.home, sharing?.internet]);
-
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(link);
@@ -42,37 +32,115 @@ export function Invite({ pc, onClose }: { pc: Pc; onClose: () => void }) {
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
   };
+  return (
+    <div className="copy">
+      <input ref={box} readOnly value={link} aria-label={label} onFocus={(e) => e.target.select()} />
+      <button type="button" className="main" disabled={!link} onClick={() => void copy()}>{copied ? <Check /> : <Copy />}{copied ? "Copied" : "Copy link"}</button>
+    </div>
+  );
+}
+
+function Reach({ sharing }: { sharing: Sharing }) {
+  const { busy, run } = useTask();
   const share = (change: object) => void run("share", () => api("POST", "share", change));
+  return (
+    <fieldset>
+      <legend>Who can reach it</legend>
+      <label className="switch"><input type="checkbox" checked={sharing.home} disabled={busy === "share"} onChange={(e) => share({ home: e.target.checked })} /><span>My home network<small>Phones and computers on the same Wi-Fi. Windows may ask for permission.</small></span></label>
+      <label className="switch"><input type="checkbox" checked={sharing.internet !== "off"} disabled={busy === "share"} onChange={(e) => share({ internet: e.target.checked })} /><span>The internet<small>{sharing.internet === "starting" ? "Getting a link" : "Anyone who has the link can join from anywhere. It is a temporary link through Cloudflare and changes every time you turn this on."}</small></span></label>
+      {sharing.problem && <p className="warn">{sharing.problem}</p>}
+    </fieldset>
+  );
+}
+
+export function Invite({ pc, onClose }: { pc: Pc; onClose: () => void }) {
+  const { state } = useLive();
+  const [link, setLink] = useState("");
+  const { run } = useTask();
+  const sharing = state!.sharing;
+  const others = state!.people.filter((p) => p.id !== state!.me && (!p.host || p.online) && (p.online || !p.host));
+  const token = state!.invites[pc.root];
+
+  useEffect(() => {
+    void run("load", async () => setLink((await api<{ link: string }>("GET", `pcs/${pc.id}/link`)).link));
+  }, [pc.id, token, sharing?.home, sharing?.internet]);
+
   const reach = sharing?.internet === "on" ? "Works from anywhere." : sharing?.home ? "Works for devices in your home network." : sharing ? "Works only on this computer until you open it below." : "";
 
   return (
     <Panel title="Invite people" onClose={onClose}>
-      <div className="copy">
-        <input ref={box} readOnly value={link} aria-label="Invitation link" onFocus={(e) => e.target.select()} />
-        <button type="button" className="main" onClick={() => void copy()}>{copied ? <Check /> : <Copy />}{copied ? "Copied" : "Copy link"}</button>
-      </div>
+      <CopyLink link={link} label="Invitation link" />
       <div className="reach">
         {link && !link.includes("//localhost") && <Code text={link} />}
-        <p className="quiet">{reach} Everyone with this link can use this PC and all its branches.</p>
+        <p className="quiet">{reach} Everyone with this link can use this PC and all its copies.</p>
       </div>
-      {sharing && (
-        <fieldset>
-          <legend>Who can reach it</legend>
-          <label className="switch"><input type="checkbox" checked={sharing.home} disabled={busy === "share"} onChange={(e) => share({ home: e.target.checked })} /><span>My home network<small>Phones and computers on the same Wi-Fi. Windows may ask for permission.</small></span></label>
-          <label className="switch"><input type="checkbox" checked={sharing.internet !== "off"} disabled={busy === "share"} onChange={(e) => share({ internet: e.target.checked })} /><span>The internet<small>{sharing.internet === "starting" ? "Getting a link" : "Anyone who has the link can join from anywhere. It is a temporary link through Cloudflare and changes every time you turn this on."}</small></span></label>
-          {sharing.problem && <p className="warn">{sharing.problem}</p>}
-        </fieldset>
-      )}
+      {sharing && <Reach sharing={sharing} />}
       {others.length > 0 && (
         <ul className="rows">
           {others.map((p) => (
             <li key={p.id}><Face person={p} /><span>{p.name}<small>{p.online ? "Here now" : "Not here"}</small></span>
+              {sharing && !p.host && <label className="switch"><input type="checkbox" checked={p.mayStart} onChange={(e) => void run("start", () => api("PATCH", `people/${p.id}`, { mayStart: e.target.checked }))} />May turn it on</label>}
               {sharing && !p.host && <button type="button" onClick={() => void run("remove", () => api("DELETE", `people/${p.id}`))}><UserMinus />Remove</button>}
             </li>
           ))}
         </ul>
       )}
+      {sharing && others.some((p) => !p.host) && <p className="quiet">Who may turn it on can work here without you, as long as this computer and Cloud-PC are running.</p>}
       {sharing && <footer><button type="button" onClick={() => void run("renew", () => api("POST", `pcs/${pc.root}/link`)).then((ok) => ok && live.toast("The old link no longer works"))}><RefreshCw />Replace link</button></footer>}
+    </Panel>
+  );
+}
+
+export function HandOver({ pc, onClose }: { pc: Pc; onClose: () => void }) {
+  const { state } = useLive();
+  const [link, setLink] = useState("");
+  const { run } = useTask();
+  const sharing = state!.sharing!;
+  const open = sharing.home || sharing.internet === "on";
+  useEffect(() => {
+    if (open) void run("give", async () => setLink((await api<{ link: string }>("POST", `pcs/${pc.id}/give`)).link));
+    else setLink("");
+  }, [pc.id, open, sharing.home, sharing.internet]);
+  return (
+    <Panel title={`Hand over ${pc.name}`} onClose={onClose}>
+      <p>Someone else can take this PC over with all its files and programs. From then on it runs on their computer and needs nothing from yours.</p>
+      <Reach sharing={sharing} />
+      {open && <CopyLink link={link} label="Handover link" />}
+      <ol className="quiet">
+        <li>Send the link to that person. They need Cloud-PC on their computer.</li>
+        <li>They choose "Take over a PC" there and paste the link.</li>
+        <li>Your PC turns off when everything has arrived. It stays here until you delete it.</li>
+      </ol>
+      <p className="quiet">The link works once and for two hours. Leave Cloud-PC open until then. Browser logins are not handed over, and everyone needs a new invitation.</p>
+    </Panel>
+  );
+}
+
+export function TakeOver({ onClose, onDone }: { onClose: () => void; onDone: (id: string) => void }) {
+  const [link, setLink] = useState("");
+  const file = useRef<HTMLInputElement>(null);
+  const { busy, run } = useTask();
+  const take = (name: string, path: string, body: object) => run(name, async () => {
+    const { id, failed } = await api<{ id: string; failed: string[] }>("POST", path, body);
+    if (failed.length) live.toast(`Could not install again: ${failed.join(", ")}`, "problem");
+    onDone(id);
+  });
+  return (
+    <Panel title="Take over a PC" onClose={onClose}>
+      <form onSubmit={(e) => (e.preventDefault(), void take("link", "pcs/take", { link }))}>
+        <label>Handover link from the other person<input data-first required value={link} placeholder="https://" onChange={(e) => setLink(e.target.value)} /></label>
+        <footer><button type="submit" className="main" disabled={!!busy || !link.trim()}>{busy === "link" ? "Copying the PC" : "Take it over"}</button></footer>
+      </form>
+      {busy && <p className="quiet" role="status"><span className="working" /> This takes a few minutes, depending on how much is on the PC. Leave this window open.</p>}
+      <fieldset>
+        <legend>Or open a saved PC</legend>
+        <button type="button" disabled={!!busy} onClick={() => file.current!.click()}><FolderOpen />{busy === "file" ? "Opening the file" : "Choose a .cloudpc file"}</button>
+        <input ref={file} type="file" accept=".cloudpc" hidden onChange={(e) => {
+          const chosen = e.target.files?.[0];
+          e.target.value = "";
+          if (chosen) void take("file", "pcs/open", chosen);
+        }} />
+      </fieldset>
     </Panel>
   );
 }
@@ -80,9 +148,8 @@ export function Invite({ pc, onClose }: { pc: Pc; onClose: () => void }) {
 export function Files({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   const [list, setList] = useState<FileList | null>(null);
   const [path, setPath] = useState("");
-  const [progress, setProgress] = useState<number | null>(null);
   const [problem, setProblem] = useState("");
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLInputElement>(null), folder = useRef<HTMLInputElement>(null);
   const load = useCallback(async () => {
     try {
       setList(await api<FileList>("GET", `pcs/${pc.id}/files?path=${encodeURIComponent(path)}`));
@@ -94,15 +161,11 @@ export function Files({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   useEffect(() => void load(), [load]);
 
   const inside = (name: string) => (path ? `${path}/${name}` : name);
-  const send = async (files: File[]) => {
-    try {
-      for (const [index, file] of files.entries()) await upload(`pcs/${pc.id}/file?path=${encodeURIComponent(inside(file.name))}`, file, (part) => setProgress((index + part) / files.length));
-      live.toast(`Uploaded ${count(files.length, "file")}`);
-    } catch (e) {
-      live.toast(errorText(e), "problem");
-    }
-    setProgress(null);
-    void load();
+  const { start, progress, dialog } = useUploads(pc.id);
+  const send = (files: HTMLInputElement) => {
+    const items = picked(files.files ?? []);
+    files.value = "";
+    if (items.length) void start(path, items).then(load);
   };
   const link = (name: string, folder: boolean) => `/api/pcs/${pc.id}/file?path=${encodeURIComponent(inside(name))}${folder ? "&folder=1" : ""}`;
 
@@ -111,12 +174,10 @@ export function Files({ pc, onClose }: { pc: Pc; onClose: () => void }) {
       <div className="bar">
         <button type="button" disabled={!path} onClick={() => setPath(path.split("/").slice(0, -1).join("/"))}><ArrowUp />Up</button>
         <span className="path">{path || "Home"}</span>
-        <button type="button" className="main" onClick={() => input.current!.click()}><Upload />Upload</button>
-        <input ref={input} type="file" multiple hidden onChange={(e) => {
-          const files = [...(e.target.files ?? [])];
-          e.target.value = "";
-          if (files.length) void send(files);
-        }} />
+        <button type="button" onClick={() => folder.current!.click()}><FolderUp />Upload folder</button>
+        <button type="button" className="main" onClick={() => input.current!.click()}><Upload />Upload files</button>
+        <input ref={input} type="file" multiple hidden onChange={(e) => send(e.target)} />
+        <input ref={folder} type="file" webkitdirectory="" hidden onChange={(e) => send(e.target)} />
       </div>
       {progress !== null && <progress value={progress} max={1} aria-label="Upload progress" />}
       {problem && <p className="warn">{problem}</p>}
@@ -135,20 +196,28 @@ export function Files({ pc, onClose }: { pc: Pc; onClose: () => void }) {
         <a className="button" href={`/api/pcs/${pc.id}/save`} download><Save />Save the whole PC as a file</a>
       </footer>
       <p className="quiet">The saved file holds all files and the list of programs. Open it with Cloud-PC on another computer to continue there. Browser logins are left out.</p>
+      {dialog}
     </Panel>
   );
 }
 
 const PROGRAMS: [string, string, string[]][] = [
-  ["LibreOffice", "Documents, spreadsheets and slides", ["libreoffice-writer", "libreoffice-calc", "libreoffice-impress", "libreoffice-gtk3"]],
-  ["GIMP", "Edit photos", ["gimp"]],
-  ["Inkscape", "Draw logos and vector graphics", ["inkscape"]],
+  ["VS Code", "Write code", ["code"]],
+  ["Node.js", "Run JavaScript and TypeScript", ["nodejs"]],
+  ["Python tools", "Install Python packages for your project", ["python3-pip", "python3-venv"]],
+  ["C and C++", "Compiler, make and debugger", ["build-essential", "gdb"]],
+  ["Java", "Java 21 with compiler", ["default-jdk"]],
+  ["Go", "Go compiler and tools", ["golang"]],
+  ["Rust", "Rust compiler and Cargo", ["rustc", "cargo"]],
+  ["PHP", "PHP and Composer", ["php-cli", "composer"]],
+  ["Chrome", "Google's browser, to test your website", ["google-chrome-stable"]],
+  ["WordCraft", "Word documents", ["wordcraft"]],
+  ["GridCraft", "Excel spreadsheets", ["gridcraft"]],
+  ["DeckCraft", "PowerPoint slides", ["deckcraft"]],
+  ["PdfCraft", "Read, edit and sign PDF files", ["pdfcraft"]],
+  ["PhotoCraft", "Edit photos", ["photocraft"]],
+  ["LibreOffice", "Another office suite", ["libreoffice-writer", "libreoffice-calc", "libreoffice-impress", "libreoffice-gtk3"]],
   ["VLC", "Play videos and music", ["vlc"]],
-  ["Audacity", "Record and edit sound", ["audacity"]],
-  ["Thonny", "Learn and write Python", ["thonny"]],
-  ["Geany", "Write code in many languages", ["geany"]],
-  ["Node.js", "Run JavaScript projects", ["nodejs", "npm"]],
-  ["SuperTux", "Jump and run game", ["supertux"]],
 ];
 
 export function Programs({ pc, onClose }: { pc: Pc; onClose: () => void }) {
@@ -188,12 +257,12 @@ export function NewBranch({ pc, onClose, onDone }: { pc: Pc; onClose: () => void
   const [name, setName] = useState("");
   const { busy, run } = useTask();
   return (
-    <Panel title={`Branch off from ${pc.name}`} onClose={onClose}>
+    <Panel title={`Try something in a copy of ${pc.name}`} onClose={onClose}>
       <form onSubmit={(e) => (e.preventDefault(), void run("branch", async () => onDone((await api<{ id: string }>("POST", `pcs/${pc.id}/branch`, { name })).id)))}>
-        <p>You get a copy of this PC with all files and programs. Try anything there, nobody else is affected. Later you can merge it back.</p>
+        <p>The copy has all files and programs. Change anything there, the original stays as it is. If you like the result, bring it back. If not, delete the copy.</p>
         <label>Name<input data-first value={name} maxLength={40} placeholder="Try a new layout" onChange={(e) => setName(e.target.value)} /></label>
-        <p className="quiet">Open windows are not copied, so save your work first.</p>
-        <footer><button type="submit" className="main" disabled={!!busy}>{busy ? "Copying the PC" : "Branch off"}</button></footer>
+        <p className="quiet">Save your work first, open windows are not copied. Everyone in here pauses until the copy is made.</p>
+        <footer><button type="submit" className="main" disabled={!!busy}>{busy ? "Copying the PC" : "Make the copy"}</button></footer>
       </form>
     </Panel>
   );
@@ -221,17 +290,17 @@ export function MergeBranch({ pc, parent, onClose, onDone }: { pc: Pc; parent: P
   const merge = () => run("merge", async () => {
     const { counts, skipped, installed, failed } = await api<MergeResult>("POST", `pcs/${pc.id}/merge`, { id: plan!.id, choices });
     const files = Object.values(counts).reduce((a, b) => a + b, 0);
-    live.toast(`Merged ${count(files, "file")}${installed.length ? ` and ${count(installed.length, "package")}` : ""} into ${parent.name}`);
+    live.toast(`Brought ${count(files, "file")}${installed.length ? ` and ${count(installed.length, "package")}` : ""} back to ${parent.name}`);
     if (failed.length) live.toast(`Could not install in ${parent.name}: ${failed.join(", ")}`, "problem");
-    if (skipped.length) live.toast(`Could not merge ${skipped.map(short).join(", ")}`, "problem");
+    if (skipped.length) live.toast(`Could not bring back ${skipped.map(short).join(", ")}`, "problem");
     onDone();
   });
 
   return (
-    <Panel title={`Merge ${pc.name} into ${parent.name}`} onClose={onClose} wide>
+    <Panel title={`Bring changes back to ${parent.name}`} onClose={onClose} wide>
       {!plan && !problem && <p className="quiet" role="status"><span className="working" /> Comparing both PCs</p>}
       {problem && <p className="warn">{problem}</p>}
-      {nothing && <p>Both PCs have the same files and programs. There is nothing to merge.</p>}
+      {nothing && <p>Both PCs have the same files and programs. There is nothing to bring back.</p>}
       {conflicts.map((file) => (
         <fieldset key={file.path} className="conflict">
           <legend>{short(file.path)}</legend>
@@ -260,7 +329,7 @@ export function MergeBranch({ pc, parent, onClose, onDone }: { pc: Pc; parent: P
       )}
       <footer>
         <button type="button" onClick={compare} disabled={!plan || !!busy}><RefreshCw />Compare again</button>
-        <button type="button" className="main" disabled={!plan || !!nothing || open > 0 || !!busy} onClick={() => void merge()}>{busy ? "Merging" : open ? `Choose ${count(open, "file")} first` : `Merge into ${parent.name}`}</button>
+        <button type="button" className="main" disabled={!plan || !!nothing || open > 0 || !!busy} onClick={() => void merge()}>{busy ? "Bringing changes back" : open ? `Choose ${count(open, "file")} first` : "Bring changes back"}</button>
       </footer>
     </Panel>
   );

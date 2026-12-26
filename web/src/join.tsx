@@ -1,7 +1,7 @@
 // Welcomes a guest who opened an invitation link.
 import { useEffect, useState } from "react";
 import { api, errorText } from "./api.ts";
-import { useTask } from "./parts.tsx";
+import { Scene, useTask } from "./parts.tsx";
 
 export function Join({ token, known, onJoined }: { token: string; known: boolean; onJoined: (pc: string) => void }) {
   const [pc, setPc] = useState("");
@@ -15,16 +15,15 @@ export function Join({ token, known, onJoined }: { token: string; known: boolean
   }, [token]);
 
   return (
-    <main className="join">
-      <img src="/icon.svg" alt="" width="56" height="56" />
+    <Scene>
       {problem ? <><h1>Link not valid</h1><p>{problem}</p></> : pc && (
         <form onSubmit={(e) => (e.preventDefault(), void join())}>
           <h1>Join {pc}</h1>
-          <p>You get your own screen on a shared computer. Nothing is installed on this device.</p>
+          <p>You get your own screen on a shared computer. Nothing is installed on your device.</p>
           {!known && <label>Your name<input autoFocus required maxLength={40} autoComplete="given-name" value={name} onChange={(e) => setName(e.target.value)} /></label>}
           <button type="submit" className="main" disabled={!!busy}>{busy ? "Joining" : "Join"}</button>
         </form>
       )}
-    </main>
+    </Scene>
   );
 }

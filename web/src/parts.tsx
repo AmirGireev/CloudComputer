@@ -63,6 +63,10 @@ export function Toasts() {
   );
 }
 
+export function Scene({ children }: { children: ReactNode }) {
+  return <main className="scene"><div className="card"><img src="/icon.svg" alt="" width="52" height="52" />{children}</div></main>;
+}
+
 export const initial = (name: string) => [...name.trim()][0]?.toUpperCase() ?? "?";
 
 export function Face({ person }: { person: Person }) {

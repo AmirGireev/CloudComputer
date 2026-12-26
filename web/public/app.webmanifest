@@ -1,1 +1,1 @@
-{ "name": "Cloud-PC", "short_name": "Cloud-PC", "start_url": "/", "display": "standalone", "background_color": "#1f4b5c", "theme_color": "#1f4b5c", "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }] }
+{ "name": "Cloud-PC", "short_name": "Cloud-PC", "start_url": "/", "display": "standalone", "background_color": "#51356f", "theme_color": "#51356f", "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }] }
