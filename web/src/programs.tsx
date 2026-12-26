@@ -87,6 +87,12 @@ const PROGRAMS: Record<string, [string, string, string[]][]> = {
   ],
 };
 
+export function programNames(packages: string[]) {
+  const known = Object.values(PROGRAMS).flat().filter(([, , needed]) => needed.every((name) => packages.includes(name)));
+  const used = new Set(known.flatMap(([, , needed]) => needed));
+  return { names: known.map(([name]) => name), rest: packages.filter((name) => !used.has(name)) };
+}
+
 export function Programs({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   const [installed, setInstalled] = useState<string[] | null>(null);
   const [all, setAll] = useState(false);

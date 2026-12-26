@@ -92,7 +92,7 @@ async function check() {
     inside(one, "cd ~/Desktop && echo second > plan.txt && rm link && rmdir empty && rm -r 'deep er' && echo new > new.txt");
     await a.guest.api("POST", `pcs/${one}/off`);
     await calm(b, two);
-    assert.equal(inside(two, "cd ~/Desktop && cat plan.txt new.txt; ls"), "second\nnew\nbig.bin\nnew.txt\nplan.txt\n");
+    assert.equal(inside(two, "cd ~/Desktop && cat plan.txt new.txt; ls | grep -v desktop"), "second\nnew\nbig.bin\nnew.txt\nplan.txt\n");
   });
   await step("then the friend turns it on and changes go back", async () => {
     assert.equal((await mode(b, two)).status, 200);

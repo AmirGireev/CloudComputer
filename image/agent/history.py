@@ -18,7 +18,7 @@ import twin
 STORE = f"{files.STATE}/history"
 SKIP = re.compile(r"/(node_modules|__pycache__|\.cache)$|^/opt/cloudpc$|\.(part|cloudpc-new)$")
 LARGE = 512 << 20
-MOST = 5 << 30
+MOST = 5 << 30 if os.path.ismount(STORE) else 1 << 30
 FREE = 3 << 30
 CHUNK = 4 << 20
 HOUR = 3_600_000
@@ -29,6 +29,7 @@ KIND, MODE, USER, GROUP, SIZE, MADE, SEEN, WHAT = range(8)
 class Lock:
     def __enter__(self):
         os.makedirs(f"{STORE}/objects", mode=0o700, exist_ok=True)
+        os.chmod(STORE, 0o700)
         self.file = open(f"{STORE}/lock", "w")
         fcntl.flock(self.file, fcntl.LOCK_EX)
 
@@ -156,14 +157,14 @@ def take(label="", kind="auto", gentle=False):
         before = state(saves[-1]) if saves else {"files": {}, "packages": []}
         now = {"files": look(before["files"], gentle), "packages": sorted(files.installed())}
         moved = between(before["files"], now["files"])
-        added, gone = (sorted(set(a["packages"]) - set(b["packages"])) for a, b in ((now, before), (before, now)))
+        added, gone = (files.wanted_first(set(a["packages"]) - set(b["packages"])) for a, b in ((now, before), (before, now)))
         same = saves and not added and not gone and not any(differs(before["files"].get(p), now["files"].get(p)) for p in {**before["files"], **now["files"]})
         if same and not label:
             return saves[-1]["id"]
         number = max(int(time.time() * 1000), saves[-1]["at"] + 1 if saves else 0)
         save = {"id": str(number), "at": number, "label": label, "kind": kind, "state": saves[-1]["state"] if same else str(number)}
         if saves:
-            save.update(count=len(moved), names=names(moved), added=added[:4], packages=len(added) + len(gone))
+            save.update(count=len(moved), names=names(moved), added=added[:40], packages=len(added) + len(gone))
         if not same:
             write(f"{STORE}/{number}.gz", gzip.compress(json.dumps(now, separators=(",", ":")).encode(), 3))
         remember(thin([*saves, save]))
@@ -219,7 +220,7 @@ def preview(number):
     return {
         "count": len(paths),
         "files": [{"path": path, "how": "comes back" if path not in now["files"] else "goes away" if path not in then["files"] else "changes"} for path in paths[:300]],
-        "removes": sorted(set(now["packages"]) - set(then["packages"])), "installs": sorted(set(then["packages"]) - set(now["packages"])),
+        "removes": files.wanted_first(set(now["packages"]) - set(then["packages"])), "installs": files.wanted_first(set(then["packages"]) - set(now["packages"])),
     }
 
 

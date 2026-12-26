@@ -60,7 +60,15 @@ def remember_packages(name):
 
 def new_packages(name):
     with open(f"{STATE}/packages-{name}") as known:
-        return sorted(installed() - set(known.read().split()))
+        return wanted_first(installed() - set(known.read().split()))
+
+
+def wanted_first(names):
+    if len(names) < 2:
+        return sorted(names)
+    rows = run("dpkg-query", "-W", "-f", "${Package}\t${Pre-Depends}, ${Depends}, ${Recommends}\n").stdout.splitlines()
+    needed = {word for row in rows if row.split("\t")[0] in names for word in re.findall(r"(?:^|[,|]) *([a-z0-9][a-z0-9+.-]*)", row.split("\t")[1])}
+    return sorted(names, key=lambda name: (name in needed, name))
 
 
 def shared_path(path):

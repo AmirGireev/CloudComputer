@@ -6,6 +6,7 @@ import shutil
 import signal
 import sys
 
+import explain
 import files
 import history
 import looks
@@ -85,7 +86,7 @@ class Agent:
         if op == "newPackages":
             return await work(files.new_packages, m["name"])
         if op == "plan":
-            return await work(files.merge_plan, m["folder"], m["branch"], m["paths"])
+            return await work(lambda: explain.explained(files.merge_plan(m["folder"], m["branch"], m["paths"]), m["folder"], m["branch"]))
         if op == "merge":
             return await work(files.merge_apply, m["folder"], m["branch"], m["paths"], m["choices"], m["label"])
         if op == "mergedBefore":

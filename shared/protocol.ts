@@ -81,11 +81,22 @@ export interface Sharing {
   problem: string;
 }
 
+export interface MergeSide {
+  at?: number;
+  size?: number;
+  picture?: string | null;
+  more?: string[];
+  less?: string[];
+  added?: number;
+  removed?: number;
+}
+
 export interface MergeFile {
   path: string;
   action: "add" | "change" | "merge" | "delete" | "conflict";
-  ours?: string | null;
-  theirs?: string | null;
+  ours?: MergeSide;
+  theirs?: MergeSide;
+  isNew?: boolean;
   oursGone?: boolean;
   theirsGone?: boolean;
 }

@@ -1,5 +1,6 @@
 # Tests saving moments of a PC and going back to them.
 import os
+import pathlib
 import shutil
 import sys
 import tempfile
@@ -45,7 +46,7 @@ class HistoryTest(unittest.TestCase):
             for name in folders + names:
                 path = os.path.join(folder, name)
                 info = os.lstat(path)
-                what = os.readlink(path) if os.path.islink(path) else "" if os.path.isdir(path) else open(path).read()
+                what = os.readlink(path) if os.path.islink(path) else "" if os.path.isdir(path) else pathlib.Path(path).read_text()
                 found[path] = what, info.st_mode, info.st_uid
         return found
 

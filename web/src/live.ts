@@ -103,7 +103,7 @@ class Live extends Line {
     const toast = { id: this.nextToast++, text, tone, action };
     this.toasts = [...this.toasts.slice(-2), toast];
     this.notify();
-    setTimeout(() => this.dismiss(toast.id), tone === "problem" ? 9000 : 5000);
+    setTimeout(() => this.dismiss(toast.id), action ? 20_000 : tone === "problem" ? 9000 : 5000);
   }
 
   dismiss(id: number) {

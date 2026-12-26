@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 import { AskAi, StopAi } from "./ai.tsx";
 import { History } from "./history.tsx";
 import { live, useLive } from "./live.ts";
-import { Files, Invite, Merge, NewBranch } from "./panels.tsx";
+import { Merge } from "./merge.tsx";
+import { Files, Invite, NewBranch } from "./panels.tsx";
 import { Programs } from "./programs.tsx";
 import { Panel, Scene } from "./parts.tsx";
 import { PcSettings } from "./rules.tsx";
@@ -101,6 +102,9 @@ export function Workspace({ id, go }: { id: string; go: (path: string) => void }
     visit({ pc: there, screen: mine ? null : number, part });
   };
   const screens = <Screens family={family} people={state.people} me={me} phone={phone} current={{ pc: pc.id, screen: at?.screen ?? null, part: at?.part ?? null }} visit={visit} onAdd={() => setTarget({ pc: pc.id, screen: null, part: "new", ask: Date.now() })} onPull={add} onWindow={toWindow} />;
+  const lock = own && screen && (
+    <label className="switch"><input type="checkbox" checked={part?.watchOnly === true} onChange={(e) => live.send({ t: "watchOnly", on: e.target.checked })} />Others can only watch</label>
+  );
   const mayBring = pc.may.copy || pc.createdBy === me.id;
   const tools = (
     <>
@@ -128,9 +132,7 @@ export function Workspace({ id, go }: { id: string; go: (path: string) => void }
           <div className="side end">
           {pc.note && <span className="note" role="status"><span className="working" />{pc.note}</span>}
           {state.helper?.status === "working" && <StopAi helper={state.helper} />}
-          {own && screen && !phone && (
-            <label className="switch"><input type="checkbox" checked={part?.watchOnly === true} onChange={(e) => live.send({ t: "watchOnly", on: e.target.checked })} />Others can only watch</label>
-          )}
+          {!phone && lock}
           {!own && <button type="button" className="small" onClick={() => visit({ pc: pc.id, screen: null })}>Back to my screen</button>}
           </div>
         </div>
@@ -162,7 +164,7 @@ export function Workspace({ id, go }: { id: string; go: (path: string) => void }
       {uploads.dialog}
       {!phone && floats.map((float, level) => <FloatWindow key={float.key} float={float} level={level} onChange={change} onRaise={raise} onBig={(f) => (change(float.key, null), toBig(f))} onWindow={toWindow} onFiles={onFiles} />)}
       {open === "rules" && <PcSettings pc={pc} onClose={close} />}
-      {open === "screens" && <Panel title="Screens" onClose={close}>{screens}</Panel>}
+      {open === "screens" && <Panel title="Screens" onClose={close}>{screens}{lock}</Panel>}
       {open === "more" && <Panel title="More" onClose={close}><div className="tool-list">{tools}</div></Panel>}
       {open === "invite" && <Invite pc={pc} onClose={close} />}
       {open === "ai" && <AskAi pc={pc} helper={state.helper} onClose={close} onWatch={(number) => visit({ pc: pc.id, screen: number })} />}

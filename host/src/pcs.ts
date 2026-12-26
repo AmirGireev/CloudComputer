@@ -254,7 +254,8 @@ export class Pcs {
       "run", "-d", "--init", "--name", container(pc.id), "--hostname", "cloud-pc", "--label", "cloudpc", "--network", NETWORK, ...limits,
       "--cap-drop", "NET_RAW", "--cap-drop", "MKNOD", "-p", "127.0.0.1::7000", "-e", `CLOUDPC_TOKEN=${pc.token}`, "-e", `CLOUDPC_ID=${pc.id}`,
       "-e", `TZ=${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
-      "--mount", `type=bind,source=${config.image}/agent,target=/opt/cloudpc/agent,readonly`, pc.image,
+      "--mount", `type=bind,source=${config.image}/agent,target=/opt/cloudpc/agent,readonly`,
+      "--mount", `type=volume,source=${container(pc.id)}-history,target=/var/lib/cloudpc/history,volume-nocopy`, pc.image,
     ];
   }
 
@@ -287,6 +288,7 @@ export class Pcs {
     await this.onRemove(pc);
     this.hidden.get(id)?.agent.close();
     await docker(["rm", "-f", container(id)]).catch(() => {});
+    await docker(["volume", "rm", `${container(id)}-history`]).catch(() => {});
     if (pc.parent) await docker(["rmi", pc.image]).catch(() => {});
     if (pc.parent) await this.live.get(pc.parent)?.agent?.call({ op: "forget", branch: id }).catch(() => {});
     delete this.store.state.pcs[id];

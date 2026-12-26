@@ -3,13 +3,13 @@ import { History as HistoryIcon, Save } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { Pc, Saved, SavedChanges } from "../../shared/protocol.ts";
 import { api, errorText } from "./api.ts";
+import { plain, plainNames, plainPrograms } from "./explain.ts";
 import { live } from "./live.ts";
 import { Panel, useTask } from "./parts.tsx";
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 const date = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
-const short = (path: string) => path.replace(/^\/home\/pc\//, "");
 
 const dayOf = (at: number) => {
   const today = new Date().setHours(0, 0, 0, 0), day = new Date(at).setHours(0, 0, 0, 0);
@@ -18,15 +18,15 @@ const dayOf = (at: number) => {
 
 const about = (save: Saved) => {
   if (save.count === undefined) return "The first saved moment";
-  const files = save.count ? `${count(save.count, "file")} changed: ${save.names!.join(", ")}${save.count > save.names!.length ? " and more" : ""}` : "";
-  const programs = save.packages ? (save.added?.length ? `Installed ${save.added.join(", ")}` : `${count(save.packages, "package")} changed`) : "";
+  const files = save.count ? `${count(save.count, "file")} changed: ${plainNames(save.names!).join(", ")}${save.count > save.names!.length ? " and more" : ""}` : "";
+  const programs = save.packages ? (save.added?.length ? `Installed ${plainPrograms(save.added)}` : `${count(save.packages, "package")} changed`) : "";
   return [files, programs].filter(Boolean).join(". ") || "No files changed";
 };
 
 export async function goBack(pc: Pc, save: { id: string; at: number }) {
   const { failed, programs } = await api<{ failed: string[]; programs: string[] }>("POST", `pcs/${pc.id}/saves/${save.id}`, { label: clock.format(save.at) });
   live.toast(`${pc.name} is back at ${clock.format(save.at)}. You can undo this in History.`);
-  if (failed.length) live.toast(`These files could not be brought back: ${failed.map(short).join(", ")}`, "problem");
+  if (failed.length) live.toast(`These files could not be brought back: ${plainNames(failed).join(", ")}`, "problem");
   if (programs.length) live.toast(`These programs stayed as they are: ${programs.join(", ")}`, "problem");
 }
 
@@ -80,10 +80,10 @@ export function History({ pc, onClose }: { pc: Pc; onClose: () => void }) {
             <img src={`/api/pcs/${pc.id}/saves/${chosen.id}/picture`} alt={`The screen at ${clock.format(chosen.at)}`} onError={(e) => (e.currentTarget.hidden = true)} />
             {!changes ? <p className="quiet" role="status"><span className="working" /> Comparing with now</p> : same ? <p>Nothing has changed since then.</p> : (<>
               {changes.count > 0 && <details open={changes.count <= 8}><summary>{count(changes.count, "file")} will change</summary>
-                <ul className="rows compact">{changes.files.map((file) => <li key={file.path}><span>{short(file.path)}</span><small>{file.how}</small></li>)}</ul>
+                <ul className="rows compact">{changes.files.map((file) => <li key={file.path}><span>{plain(file.path).name} <small>{plain(file.path).place}</small></span><small>{file.how}</small></li>)}</ul>
               </details>}
-              {changes.removes.length > 0 && <p>Removes {changes.removes.length > 6 ? count(changes.removes.length, "package") : changes.removes.join(", ")}.</p>}
-              {changes.installs.length > 0 && <p>Installs {changes.installs.length > 6 ? count(changes.installs.length, "package") : changes.installs.join(", ")} again.</p>}
+              {changes.removes.length > 0 && <p>Removes {plainPrograms(changes.removes)}.</p>}
+              {changes.installs.length > 0 && <p>Installs {plainPrograms(changes.installs)} again.</p>}
               <p className="quiet">This is for everyone on {pc.name}. Save open work first.</p>
             </>)}
             <button type="button" className="main" disabled={!changes || !!same || !!busy} onClick={() => void run("back", async () => {
