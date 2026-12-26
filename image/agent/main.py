@@ -1,11 +1,14 @@
 # Listens for the host and runs the screens, files and programs of this shared PC.
 import asyncio
+import base64
 import os
 import shutil
 import signal
 import sys
 
 import files
+import history
+import looks
 import twin
 import wire
 from hands import Hands
@@ -14,7 +17,8 @@ from screen import HOME, RUN, UID, Screen
 TOKEN = os.environ["CLOUDPC_TOKEN"]
 NAME = os.environ["CLOUDPC_ID"]
 MAX_SCREENS = 8
-VERSION = 5
+VERSION = 6
+SAVE_EVERY = int(os.environ.get("CLOUDPC_SAVE_EVERY", "300"))
 NO_QUESTIONS = """<?xml version="1.0" encoding="UTF-8"?>
 <channel name="displays" version="1.0">
   <property name="Notify" type="int" value="0"/>
@@ -24,7 +28,7 @@ NO_QUESTIONS = """<?xml version="1.0" encoding="UTF-8"?>
 
 class Agent:
     def __init__(self):
-        self.screens, self.writer, self.lock = {}, None, asyncio.Lock()
+        self.screens, self.writer, self.lock, self.warmed = {}, None, asyncio.Lock(), None
 
     def emit(self, data):
         if self.writer and not self.writer.is_closing():
@@ -96,6 +100,18 @@ class Agent:
             return await work(twin.weigh, m["entries"])
         if op == "absorb":
             return await work(twin.absorb, m["folder"], m["entries"], m["mine"], m["theirs"])
+        if op == "save":
+            return await self.save(m["label"], m.get("kind", "own"))
+        if op == "saves":
+            await self.save()
+            return await work(history.listed)
+        if op == "preview":
+            return await work(history.preview, m["save"])
+        if op == "picture":
+            data = await work(history.picture, m["save"], m["person"])
+            return data and base64.b64encode(data).decode()
+        if op == "back":
+            return await work(history.back, m["save"], m["label"])
         if op == "clean":
             return await work(files.clean, m["folder"])
         if not screen:
@@ -108,6 +124,8 @@ class Agent:
             return await screen.add_part(m["width"], m["height"])
         if op == "remove":
             return await screen.remove_part(m["part"])
+        if op == "menu":
+            return screen.open_menu(m["part"])
         if op == "keyframe":
             return screen.keyframe(m["part"])
         if op == "shape":
@@ -124,6 +142,31 @@ class Agent:
             return await screen.stop()
         raise ValueError(f"unknown request {op}")
 
+    async def save(self, label=None, kind="auto"):
+        if label is None:
+            process = await asyncio.create_subprocess_exec("python3", history.__file__, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            number = (await process.communicate())[0].decode().strip()
+        else:
+            number = await asyncio.to_thread(history.take, label, kind)
+        for screen in list(self.screens.values()) if number else ():
+            try:
+                picture = base64.b64decode(await asyncio.to_thread(screen.thumbnail, 0, 640))
+                await asyncio.to_thread(history.add_picture, number, screen.person, picture)
+            except Exception:
+                continue
+        return number
+
+    async def keep_saving(self):
+        used = True
+        while True:
+            if used or self.screens:
+                used = bool(self.screens)
+                try:
+                    await self.save()
+                except Exception as problem:
+                    print("could not save this moment:", problem, file=sys.stderr, flush=True)
+            await asyncio.sleep(SAVE_EVERY)
+
     async def open_screen(self, m):
         async with self.lock:
             for screen in self.screens.values():
@@ -132,6 +175,8 @@ class Agent:
                     return screen.describe()
             if len(self.screens) >= MAX_SCREENS:
                 raise ValueError(f"this PC already has {MAX_SCREENS} screens open")
+            if not self.screens:
+                await asyncio.to_thread(looks.place)
             number = next(n for n in range(1, MAX_SCREENS + 1) if n not in self.screens)
             screen = Screen(number, m["person"], m["name"], m["width"], m["height"], m.get("phone", False), self.emit)
             try:
@@ -140,6 +185,8 @@ class Agent:
                 await self.discard(screen)
                 raise
             self.screens[number] = screen
+            if not self.warmed:
+                self.warmed = await asyncio.create_subprocess_exec("python3", looks.__file__, "warm", stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
             return screen.describe()
 
     async def discard(self, screen):
@@ -163,6 +210,10 @@ async def main():
     with open("/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/displays.xml", "w") as out:
         out.write(NO_QUESTIONS)
     files.remember_packages(NAME)
+    try:
+        looks.prepare()
+    except Exception as problem:
+        print("the look stays as it was:", problem, file=sys.stderr, flush=True)
     pulse = await asyncio.create_subprocess_exec(
         "pulseaudio", "--daemonize=no", "--exit-idle-time=-1", "--disallow-exit", "-n", "-L", f"module-native-protocol-unix auth-anonymous=1 socket={RUN}/sound",
         env={"HOME": HOME, "XDG_RUNTIME_DIR": RUN, "PATH": os.environ["PATH"]}, user=UID, group=UID, stderr=open("/tmp/sound.log", "w"),
@@ -170,11 +221,13 @@ async def main():
     agent = Agent()
     server = await asyncio.start_server(agent.connected, "0.0.0.0", 7000, limit=2**20)
     print("ready", flush=True)
+    saving = asyncio.create_task(agent.keep_saving())
     stop = asyncio.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
     await stop.wait()
     server.close()
+    saving.cancel()
     pulse.terminate()
     await asyncio.gather(*(s.stop() for s in agent.screens.values()), return_exceptions=True)
 

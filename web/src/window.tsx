@@ -31,7 +31,7 @@ export function OwnWindow({ id, who, part }: { id: string; who: string; part: nu
       <div className="frame">
         <div className="tab">
           <strong>{pc?.name ?? "Cloud-PC"}</strong>
-          <span>{name}{screen?.watchOnly && !mine ? ", watching only" : ""}</span>
+          <span>{name}{screen?.parts.find((p) => p.part === part)?.watchOnly && !mine ? ", watching only" : ""}</span>
           <button type="button" className="small" onClick={() => void document.documentElement.requestFullscreen()}><Maximize />Full screen</button>
         </div>
         {lost ? (

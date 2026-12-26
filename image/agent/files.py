@@ -6,6 +6,7 @@ import stat
 import subprocess
 import tempfile
 
+import extras
 import programs
 
 HOME = "/home/pc"
@@ -29,7 +30,7 @@ def inside_home(path):
 def listing(path):
     folder, items = inside_home(path), []
     for entry in os.scandir(folder):
-        if entry.name.startswith("."):
+        if entry.name.startswith(".") or entry.name.endswith(".desktop"):
             continue
         try:
             info = entry.stat()
@@ -46,7 +47,7 @@ def run(*command, **options):
 
 def installed():
     rows = run("dpkg-query", "-W", "-f", "${db:Status-Abbrev}\t${Package}\n").stdout.splitlines()
-    return {row.split("\t")[1] for row in rows if row.startswith("ii")}
+    return {row.split("\t")[1] for row in rows if row.startswith("ii")} | extras.installed()
 
 
 def remember_packages(name):
@@ -258,8 +259,9 @@ def merge_apply(folder, branch, paths, choices, label):
 
 def prepared(name):
     try:
+        extras.ready(name)
         return programs.prepare([name])
-    except (OSError, ValueError):
+    except (OSError, ValueError, subprocess.CalledProcessError):
         return []
 
 
@@ -268,6 +270,11 @@ def install(packages, folder=None):
     wanted = [name for name in wanted if name not in installed()]
     if not wanted:
         return {"installed": [], "failed": []}
+    if extras.GEMINI_NAME in wanted:
+        extras.add_gemini()
+        wanted.remove(extras.GEMINI_NAME)
+        if not wanted:
+            return {"installed": [extras.GEMINI_NAME], "failed": []}
     env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive", "LC_ALL": "C.UTF-8", "PKGSYSTEM_ENABLE_FSYNC": "0"}
     run("dpkg", "--configure", "-a", "--force-confold", env=env)
     archives = []
@@ -276,6 +283,11 @@ def install(packages, folder=None):
     apt = ["apt-get", "install", "-y", "-o", "DPkg::Lock::Timeout=120", "-o", "Dpkg::Options::=--force-unsafe-io", "-o", "Dpkg::Options::=--force-confold"]
     if len(archives) >= len(wanted):
         run(*apt, "--no-download", *archives, env=env)
+    lean = [name for name in wanted if name in extras.LEAN]
+    if lean and [prepared(name) for name in lean]:
+        run("apt-get", "update", "-qq", env=env)
+        run(*apt, "--no-install-recommends", *lean, env=env)
+        extras.settle()
     missing = [name for name in wanted if name not in installed()]
     if missing:
         ready = {name: prepared(name) for name in missing}

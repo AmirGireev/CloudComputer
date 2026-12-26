@@ -1,10 +1,10 @@
 // Shows small live previews of all screens and lets people switch between them or pull them out.
-import { Eye, FoldHorizontal, Maximize2, PictureInPicture2, Plus, SquareArrowOutUpRight, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { ChevronLeft, ChevronRight, Eye, Maximize2, PictureInPicture2, Plus, SquareArrowOutUpRight, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import type { Part, Pc, Person, ScreenInfo } from "../../shared/protocol.ts";
 import { api } from "./api.ts";
 import { Line, live, useLive } from "./live.ts";
-import { useTask } from "./parts.tsx";
+import { Panel, useTask } from "./parts.tsx";
 import { Stage, type Target } from "./stage.tsx";
 import type { Item } from "./uploads.tsx";
 
@@ -107,7 +107,7 @@ export function FloatWindow({ float, level, onChange, onRaise, onBig, onWindow, 
   return (
     <section className="float" aria-label={`${name} on ${pc?.name}`} style={{ "--owner": owner?.color ?? "var(--line)", left: float.x, top: float.y, width: float.width, zIndex: 3 + level } as CSSProperties} onPointerDownCapture={() => onRaise(float.key)}>
       <header onPointerDown={start} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}>
-        <strong>{name}</strong><span>{pc?.name}{screen?.watchOnly && owner?.id !== state?.me ? ", watching only" : ""}</span>
+        <strong>{name}</strong><span>{pc?.name}{part?.watchOnly && owner?.id !== state?.me ? ", watching only" : ""}</span>
         <button type="button" className="icon" title="Show it large" aria-label="Show it large" onClick={() => onBig(float)}><Maximize2 /></button>
         <button type="button" className="icon" title="Open in its own window" aria-label="Open in its own window" onClick={() => onWindow(float)}><SquareArrowOutUpRight /></button>
         <button type="button" className="icon" title="Put it back" aria-label="Put it back" onClick={close}><X /></button>
@@ -132,20 +132,57 @@ interface ScreensProps {
   onWindow: (pulled: Pulled, at?: { screenX: number; screenY: number }) => void;
 }
 
+interface Shown {
+  screen: ScreenInfo;
+  part: Part;
+  index: number;
+}
+
+interface Closing {
+  path: string;
+  title: string;
+  text: string;
+}
+
 export function Screens({ family, people, me, phone, current, visit, onAdd, onPull, onWindow }: ScreensProps) {
   const { thumbs } = useLive();
   const { run } = useTask();
-  const [unfolded, setUnfolded] = useState<string[]>([]);
+  const [fan, setFan] = useState<{ key: string; left: number; bottom: number } | null>(null);
+  const [closing, setClosing] = useState<Closing | null>(null);
   const [ghost, setGhost] = useState<{ x: number; y: number; picture?: string } | null>(null);
   const press = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const timer = useRef(0);
+  const later = (work: () => void, wait: number) => {
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(work, wait);
+  };
+  const leave = () => later(() => !press.current && setFan(null), 260);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    if (!fan) return;
+    const away = (e: Event) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !(e.target as HTMLElement).closest?.(".fan, .pile")) setFan(null);
+    };
+    addEventListener("keydown", away, true);
+    addEventListener("pointerdown", away, true);
+    return () => {
+      removeEventListener("keydown", away, true);
+      removeEventListener("pointerdown", away, true);
+    };
+  }, [fan]);
 
-  const card = (pc: Pc, screen: ScreenInfo, part: Part, index: number) => {
-    const owner = people.find((p) => p.id === screen.person), mine = screen.person === me.id, several = screen.parts.length > 1;
+  const ownerOf = (screen: ScreenInfo) => people.find((p) => p.id === screen.person);
+  const nameOf = (screen: ScreenInfo) => (screen.person === me.id ? "You" : ownerOf(screen)?.name ?? "Guest");
+  const colorOf = (screen: ScreenInfo) => ownerOf(screen)?.color ?? "var(--line)";
+  const isActive = (pc: Pc, { screen, part }: Shown) => current.pc === pc.id && current.screen === screen.screen && current.part === part.part;
+
+  const card = (pc: Pc, { screen, part, index }: Shown) => {
+    const owner = ownerOf(screen), mine = screen.person === me.id, several = screen.parts.length > 1;
     const here = people.filter((p) => p.at?.pc === pc.id && p.at.screen === screen.screen && p.at.part === part.part && p.id !== screen.person);
     const picture = thumbs.get(`${pc.id}/${screen.screen}/${part.part}`);
-    const active = current.pc === pc.id && current.screen === screen.screen && current.part === part.part;
+    const active = isActive(pc, { screen, part, index });
     const pulled = { pc: pc.id, screen: screen.screen, part: part.part };
-    const name = mine ? (several ? `Screen ${index + 1}` : "You") : `${owner?.name ?? "Guest"}${several ? ` ${index + 1}` : ""}`;
+    const name = mine && several ? `Screen ${index + 1}` : `${nameOf(screen)}${several ? ` ${index + 1}` : ""}`;
     const start = (e: PointerEvent<HTMLElement>) => {
       press.current = null;
       if (phone || e.pointerType === "touch" || e.button) return;
@@ -163,57 +200,134 @@ export function Screens({ family, people, me, phone, current, visit, onAdd, onPu
       setGhost(null);
       if (!from?.moved) return void (press.current = null);
       setTimeout(() => (press.current = null));
+      setFan(null);
       if (outside(e)) onWindow(pulled, e);
       else if (e.clientY < document.querySelector(".shelf")!.getBoundingClientRect().top) onPull(pulled, e.clientX - 220, e.clientY - 20);
     };
     const mayClose = mine ? several || !active : me.host || screen.person === `ai-${me.id}`;
+    const askClose = () => setClosing({
+      path: `pcs/${pc.id}/screens/${screen.screen}/${part.part}`,
+      title: `Close ${mine ? (several ? `your screen ${index + 1}` : "your screen") : `${owner?.name ?? "this guest"}'s screen${several ? ` ${index + 1}` : ""}`}?`,
+      text: several ? "Open windows move to the other screen. Nothing gets lost." : "All programs on it are closed. Anything that is not saved is lost.",
+    });
     return (
-      <div key={`${screen.screen}/${part.part}`} className="mini" style={{ "--owner": owner?.color ?? "var(--line)" } as CSSProperties} data-active={active}>
+      <div key={`${screen.screen}/${part.part}`} className="mini" style={{ "--owner": colorOf(screen) } as CSSProperties} data-active={active}>
         <button type="button" aria-current={active} aria-label={`${mine ? "Your screen" : `${owner?.name ?? "Someone"}'s screen`}${several ? ` ${index + 1}` : ""} on ${pc.name}`}
           onPointerDown={start} onPointerMove={move} onPointerUp={drop} onPointerCancel={() => (setGhost(null), (press.current = null))}
-          onClick={() => !press.current?.moved && visit({ pc: pc.id, screen: mine ? null : screen.screen, part: part.part })}>
+          onClick={() => !press.current?.moved && (setFan(null), visit({ pc: pc.id, screen: mine ? null : screen.screen, part: part.part }))}>
           {picture ? <img src={picture} alt="" draggable={false} /> : <i />}
-          <span>{name}{screen.watchOnly && <Eye aria-label="Watching only" />}</span>
+          <span>{name}{part.watchOnly && <Eye aria-label="Watching only" />}</span>
         </button>
         {here.length > 0 && <div className="dots">{here.map((p) => <b key={p.id} style={{ background: p.color }} title={p.name} />)}</div>}
         <div className="over">
-          {!phone && <button type="button" title="Pull out" aria-label={`Pull out ${name}`} onClick={() => onPull(pulled)}><PictureInPicture2 /></button>}
-          {mayClose && <button type="button" title="Close this screen" aria-label={`Close ${name}`} onClick={() => void run("close", () => api("DELETE", `pcs/${pc.id}/screens/${screen.screen}/${part.part}`))}><X /></button>}
+          {!phone && <button type="button" title="Pull out" aria-label={`Pull out ${name}`} onClick={() => (setFan(null), onPull(pulled))}><PictureInPicture2 /></button>}
+          {mayClose && <button type="button" title="Close this screen" aria-label={`Close ${name}`} onClick={askClose}><X /></button>}
         </div>
       </div>
     );
   };
 
+  const pile = (pc: Pc, key: string, shown: Shown[], name: string) => {
+    const top = shown.find((s) => isActive(pc, s)) ?? shown[0]!, picture = thumbs.get(`${pc.id}/${top.screen.screen}/${top.part.part}`);
+    const colors = [...new Set(shown.map((s) => colorOf(s.screen)))], active = shown.some((s) => isActive(pc, s));
+    const place = (box: Element) => {
+      const { left, top } = box.getBoundingClientRect();
+      setFan({ key, left, bottom: innerHeight - top });
+    };
+    return (
+      <div key={key} className="mini pile" style={{ "--owner": colorOf(top.screen) } as CSSProperties} data-active={active} data-open={fan?.key === key}
+        onPointerEnter={(e) => {
+          const box = e.currentTarget;
+          if (e.pointerType === "mouse") later(() => place(box), fan ? 0 : 140);
+        }} onPointerLeave={(e) => e.pointerType === "mouse" && leave()}>
+        <button type="button" aria-expanded={fan?.key === key} aria-label={`Show ${name === "You" ? `your ${shown.length} screens` : `the ${shown.length} screens of ${name}`}`} onClick={(e) => {
+          clearTimeout(timer.current);
+          place(e.currentTarget.parentElement!);
+          if (!e.detail) setTimeout(() => document.querySelector<HTMLElement>(".fan button")?.focus());
+        }}>
+          {picture ? <img src={picture} alt="" draggable={false} /> : <i />}<span>{name}</span>
+        </button>
+        <b className="count" aria-hidden="true">{shown.length}</b>
+        {colors.length > 1 && <div className="dots low">{colors.map((color) => <b key={color} style={{ background: color }} />)}</div>}
+      </div>
+    );
+  };
+
+  const groups = (pc: Pc) => pc.screens.map((screen) => ({ screen, key: `${pc.id}/${screen.screen}`, shown: screen.parts.map((part, index) => ({ screen, part, index })) }));
   const lane = (pc: Pc) => {
-    const all = pc.screens.flatMap((screen) => screen.parts.map((part, index) => ({ screen, part, index })));
-    const here = pc.id === current.pc, folded = !here && all.length > 1 && !unfolded.includes(pc.id);
-    const mine = pc.screens.find((s) => s.person === me.id), own = all.filter((s) => s.screen === mine), others = all.filter((s) => s.screen !== mine);
+    const all = groups(pc), here = pc.id === current.pc, mine = pc.screens.find((s) => s.person === me.id);
     const full = (mine?.parts.length ?? 0) >= pc.rules.screens;
-    const picture = all[0] && thumbs.get(`${pc.id}/${all[0].screen.screen}/${all[0].part.part}`);
-    const colors = [...new Set(all.map(({ screen }) => people.find((p) => p.id === screen.person)?.color ?? "var(--line)"))];
+    const one = ({ screen, key, shown }: (typeof all)[number]) => (phone || shown.length < 2 ? shown.map((s) => card(pc, s)) : pile(pc, key, shown, nameOf(screen)));
     return (
       <section key={pc.id} className="lane" data-main={!pc.parent} data-here={here}>
-        <h3>{pc.name}{!here && !folded && all.length > 1 && <button type="button" className="fold" title="Fold together" aria-label={`Fold the screens of ${pc.name} together`} onClick={() => setUnfolded(unfolded.filter((id) => id !== pc.id))}><FoldHorizontal /></button>}</h3>
+        <h3>{pc.name}</h3>
         <div>
-          {folded ? (
-            <div className="mini stack" style={{ "--owner": colors[0] } as CSSProperties}>
-              <button type="button" aria-expanded={false} aria-label={`Show the ${all.length} screens of ${pc.name}`} onClick={() => setUnfolded([...unfolded, pc.id])}>
-                {picture ? <img src={picture} alt="" draggable={false} /> : <i />}<span>{all.length} screens</span>
-              </button>
-              <div className="dots">{colors.map((color) => <b key={color} style={{ background: color }} />)}</div>
-            </div>
-          ) : (<>
-            {own.map(({ screen, part, index }) => card(pc, screen, part, index))}
+          {!phone && !here && all.length > 1 ? pile(pc, pc.id, all.flatMap((group) => group.shown), "All screens") : (<>
+            {all.filter((group) => group.screen === mine).map(one)}
             {here && mine && !phone && <button type="button" className="enter" disabled={full} title={full ? `Everyone can have ${pc.rules.screens} ${pc.rules.screens === 1 ? "screen" : "screens"} on this PC` : undefined} onClick={onAdd}><Plus />Add screen</button>}
-            {others.map(({ screen, part, index }) => card(pc, screen, part, index))}
+            {all.filter((group) => group.screen !== mine).map(one)}
           </>)}
           {!mine && <button type="button" className="enter" disabled={!pc.may.start && pc.status !== "on" && pc.status !== "starting"} onClick={() => visit({ pc: pc.id, screen: null })}>{pc.status === "on" ? "Work here" : pc.status === "starting" ? "Starting" : pc.may.start ? "Turn on" : "Off"}</button>}
         </div>
       </section>
     );
   };
+
+  const spread = fan && family.flatMap((pc) => {
+    const all = groups(pc), found = fan.key === pc.id ? all : all.filter((group) => group.key === fan.key);
+    return found.length && found.flatMap((group) => group.shown).length > 1 ? [{ pc, found }] : [];
+  })[0];
   return (<>
-    <div className="lanes" data-many={family.length > 1}>{family.map(lane)}</div>
+    <Rail still={phone} many={family.length > 1} onMove={() => setFan(null)}>{family.map(lane)}</Rail>
+    {spread && <div className="fan" style={{ left: Math.max(8, Math.min(fan.left - 12, innerWidth - spread.found.length * 136 - 24)), bottom: fan.bottom }} onPointerEnter={() => clearTimeout(timer.current)} onPointerLeave={(e) => e.pointerType === "mouse" && leave()}>
+      {spread.found.map(({ key, shown }) => <div key={key}>{shown.map((s) => card(spread.pc, s))}</div>)}
+    </div>}
     {ghost && <div className="ghost" style={{ left: ghost.x, top: ghost.y }}>{ghost.picture && <img src={ghost.picture} alt="" />}</div>}
+    {closing && <Panel title={closing.title} onClose={() => setClosing(null)}>
+      <p>{closing.text}</p>
+      <footer>
+        <button type="button" data-first onClick={() => setClosing(null)}>Keep it open</button>
+        <button type="button" className="danger" onClick={() => (setClosing(null), void run("close", () => api("DELETE", closing.path)))}>Close screen</button>
+      </footer>
+    </Panel>}
   </>);
+}
+
+function Rail({ still, many, onMove, children }: { still: boolean; many: boolean; onMove: () => void; children: ReactNode }) {
+  const rail = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState({ left: false, right: false });
+  useEffect(() => {
+    const box = rail.current!;
+    if (still) return;
+    const look = () => {
+      const left = box.scrollLeft > 4, right = box.scrollLeft + box.clientWidth < box.scrollWidth - 4;
+      setMore((now) => (now.left === left && now.right === right ? now : { left, right }));
+    };
+    const turn = (e: WheelEvent) => {
+      if (box.scrollWidth <= box.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      box.scrollBy({ left: e.deltaY });
+    };
+    const moved = () => (look(), onMove());
+    const watch = new ResizeObserver(look), list = new MutationObserver(look);
+    watch.observe(box);
+    list.observe(box, { childList: true, subtree: true });
+    box.addEventListener("scroll", moved, { passive: true });
+    box.addEventListener("wheel", turn, { passive: false });
+    look();
+    return () => {
+      watch.disconnect();
+      list.disconnect();
+      box.removeEventListener("scroll", moved);
+      box.removeEventListener("wheel", turn);
+    };
+  }, [still]);
+  const go = (way: number) => rail.current!.scrollBy({ left: way * rail.current!.clientWidth * 0.7, behavior: "smooth" });
+  return (
+    <div className="rail" data-left={more.left} data-right={more.right}>
+      {more.left && <button type="button" className="slide" aria-label="Show screens to the left" onClick={() => go(-1)}><ChevronLeft /></button>}
+      <div ref={rail} className="lanes" data-many={many}>{children}</div>
+      {more.right && <button type="button" className="slide right" aria-label="Show screens to the right" onClick={() => go(1)}><ChevronRight /></button>}
+    </div>
+  );
 }

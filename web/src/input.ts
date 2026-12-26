@@ -6,6 +6,7 @@ export const KEYS = {
   BackSpace: 0xff08, Tab: 0xff09, Return: 0xff0d, Escape: 0xff1b, Left: 0xff51, Up: 0xff52, Right: 0xff53, Down: 0xff54,
   Control: 0xffe3, Alt: 0xffe9, Super: 0xffeb,
 };
+const CONTROL_RIGHT = 0xffe4;
 const LEFT = 1, MIDDLE = 2, RIGHT = 4, UP = 8, DOWN = 16, WHEEL_LEFT = 32, WHEEL_RIGHT = 64;
 
 export const press = (line: Line, sym: number) => {
@@ -197,12 +198,30 @@ export function attachInput(line: Line, stage: HTMLElement, canvas: HTMLCanvasEl
   });
   let pasting = false;
   let control = false;
+  const held = new Map<string, number>();
+  let bare = false;
+  const composed = (e: KeyboardEvent) => e.key.length === 1 && held.has("Control") && held.has("Alt")
+    && (e.getModifierState("AltGraph") || !(e.ctrlKey && e.altKey) || "@€{}[]\\|~²³µ".includes(e.key));
   on(stage, "keyup", (e) => {
     if (e.key === "Control") control = false;
+    held.delete(e.key);
+    if (!held.size) bare = false;
   }, { capture: true });
   on(stage, "keydown", (e) => {
     if (e.target !== stage) return e.stopImmediatePropagation();
     control = e.ctrlKey;
+    if (e.key === "Control" || e.key === "Alt") held.set(e.key, e.key === "Alt" ? KEYS.Alt : e.location === 2 ? CONTROL_RIGHT : KEYS.Control);
+    else if (composed(e)) {
+      // Ctrl and Alt together type a character on many keyboards, for the PC they would be a shortcut.
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!bare) for (const sym of [...held.values()].reverse()) line.send({ t: "key", sym, down: false });
+      bare = true;
+      return press(line, symOf(e.key));
+    } else if (bare) {
+      bare = false;
+      for (const sym of held.values()) line.send({ t: "key", sym, down: true });
+    }
     if (e.key === "Dead" || (dead && e.key.length === 1)) {
       dead = true;
       return e.stopImmediatePropagation();
@@ -239,6 +258,8 @@ export function attachInput(line: Line, stage: HTMLElement, canvas: HTMLCanvasEl
   keyboard.grab();
   on(stage, "blur", () => window.dispatchEvent(new Event("cloudpc-keys-up")));
   const allUp = () => {
+    held.clear();
+    bare = false;
     keyboard.ungrab();
     keyboard.grab();
   };

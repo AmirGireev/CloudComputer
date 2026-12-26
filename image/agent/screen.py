@@ -13,6 +13,7 @@ from Xlib.ext import shape as outline, xfixes
 from Xlib.protocol import event as xevent
 
 import docks
+import looks
 import wire
 from arbiter import Arbiter
 from media import KINDS, AudioStream, VideoStream
@@ -105,13 +106,14 @@ class Screen:
         self.root = self.watch.screen().root
         self.root.change_attributes(event_mask=X.PropertyChangeMask | X.StructureNotifyMask)
         self.watch.xfixes_select_cursor_input(self.root, xfixes.XFixesDisplayCursorNotifyMask)
+        self.hand = await asyncio.to_thread(looks.hand, self.display)
         self.clipboard = self.watch.intern_atom("CLIPBOARD")
         self.watch.xfixes_select_selection_input(self.root, self.clipboard, xfixes.XFixesSetSelectionOwnerNotifyMask)
         self.watch.flush()
         self.loop.add_reader(self.watch.fileno(), self._events)
         self.tasks.append(asyncio.create_task(self._work()))
         await self.sound()
-        await self.spawn("dbus-run-session", "--", "sh", "-c", 'echo "$DBUS_SESSION_BUS_ADDRESS" > "$XDG_RUNTIME_DIR/bus"; exec /opt/cloudpc/session.sh')
+        await self.spawn("dbus-run-session", "--", "sh", "-c", 'echo "$DBUS_SESSION_BUS_ADDRESS" > "$XDG_RUNTIME_DIR/bus"; python3 /opt/cloudpc/agent/looks.py trust & exec /opt/cloudpc/session.sh')
         self._read_shape()
 
     async def sound(self):
@@ -165,7 +167,7 @@ class Screen:
                         continue
                     x, y = (max(0, min(limit - 1, int(m[axis]))) for axis, limit in zip("xy", self.parts[m["part"]]))
                     await self.arbiter.pointer(m["who"], self.left(m["part"]) + x, y, int(m["buttons"]) & 127)
-                elif m["op"] == "key":
+                elif m["op"] == "key" and not (m["down"] and m.get("locked") and await self._typing_in(m["who"]) in m["locked"]):
                     await self.arbiter.key(m["who"], int(m["sym"]) & 0xFFFFFFFF, bool(m["down"]))
                 elif m["op"] == "leave":
                     await self.arbiter.leave(m["who"])
@@ -187,6 +189,18 @@ class Screen:
     async def focused(self):
         window = self.x.get_input_focus().focus
         return window.id if hasattr(window, "id") else None
+
+    async def _typing_in(self, who):
+        known = None if self.arbiter.typist == who else self.arbiter.focus.get(who)
+        number = known or await self.focused()
+        try:
+            window = self.watch.create_resource_object("window", number)
+            while (parent := window.query_tree().parent) and parent.id != self.root.id:
+                window = parent
+            middle = window.get_geometry().x + window.get_geometry().width // 2
+        except (error.XError, AttributeError, TypeError):
+            return None
+        return next((part for part in reversed(self.parts) if middle >= self.left(part)), None)
 
     async def set_focus(self, window):
         self.x.create_resource_object("window", window).set_input_focus(X.RevertToParent, X.CurrentTime)
@@ -243,7 +257,10 @@ class Screen:
         found = self.root.get_full_property(atom("_NET_CLIENT_LIST"), Xatom.WINDOW)
         for number in found.value if found else ():
             window = self.watch.create_resource_object("window", number)
-            kind = window.get_full_property(atom("_NET_WM_WINDOW_TYPE"), Xatom.ATOM)
+            try:
+                kind = window.get_full_property(atom("_NET_WM_WINDOW_TYPE"), Xatom.ATOM)
+            except error.XError:
+                continue
             if not kind or not {atom("_NET_WM_WINDOW_TYPE_DOCK"), atom("_NET_WM_WINDOW_TYPE_DESKTOP")} & set(kind.value):
                 yield window
 
@@ -273,9 +290,12 @@ class Screen:
                 continue
             part, x, y = places[window.id]
             part = part if part in self.parts else next(iter(self.parts))
-            now, _, width = self._frame(window)
+            try:
+                now, _, width = self._frame(window)
+                state = window.get_full_property(atom("_NET_WM_STATE"), Xatom.ATOM)
+            except (error.XError, AttributeError):
+                continue
             goal = self.left(part) + max(0, min(x, self.parts[part][0] - width))
-            state = window.get_full_property(atom("_NET_WM_STATE"), Xatom.ATOM)
             filled = bool(state) and full[0] in state.value
             if now == goal or filled and self.left(part) <= now + width // 2 < self.left(part) + self.parts[part][0]:
                 continue
@@ -359,8 +379,13 @@ class Screen:
             asyncio.create_task(self._read_clip())
         if windows:
             self._find_round()
-        for window in moved:
-            self._round(window)
+        for window in moved & self.rounded.keys():
+            try:
+                self._round(window)
+            except (error.XError, AttributeError):
+                continue
+        if windows or moved:
+            self.loop.call_later(0.3, self._show_hands)
         if windows and self.phone:
             self._fill_phone()
 
@@ -370,11 +395,51 @@ class Screen:
         self.rounded = {number: size for number, size in self.rounded.items() if number in current}
         for number in current - self.rounded.keys():
             window = self.watch.create_resource_object("window", number)
-            name = window.get_wm_class() or ("", "")
+            try:
+                name = window.get_wm_class() or ("", "")
+            except error.XError:
+                continue
             if name[1] in ("Xfce4-panel", "Wrapper-2.0"):
                 window.change_attributes(event_mask=X.StructureNotifyMask)
-                self.rounded[number] = None
-                self._round(number)
+                self._round_again(number)
+                self.loop.call_later(0.8, self._round_again, number, True)
+
+    def _round_again(self, number, known=False):
+        if known and number not in self.rounded:
+            return
+        self.rounded[number] = None
+        try:
+            self._round(number)
+        except (error.XError, AttributeError):
+            pass
+
+    def _show_hands(self):
+        # The pointer turns into a hand over the bar at the bottom, its plugins are windows inside of it.
+        def buttons(window):
+            for child in window.query_tree().children:
+                if (child.get_wm_class() or ("", ""))[1] == "Wrapper-2.0":
+                    child.change_attributes(cursor=self.hand)
+                buttons(child)
+
+        for number in self.rounded if self.hand else ():
+            try:
+                buttons(self.watch.create_resource_object("window", number))
+            except (error.XError, AttributeError):
+                continue
+        self.watch.flush()
+
+    def open_menu(self, part):
+        docks = []
+        for number in self.rounded:
+            window = self.watch.create_resource_object("window", number)
+            try:
+                place, size, name = self.root.translate_coords(window, 0, 0), window.get_geometry(), window.get_wm_class() or ("", "")
+            except (error.XError, AttributeError):
+                continue
+            if name[1] == "Xfce4-panel" and self.left(part) <= place.x < self.left(part) + self.parts[part][0]:
+                docks.append((place.x + 14 + size.height // 3, place.y + size.height // 2))
+        for buttons in (0, 1, 0) if docks else ():
+            self.rfb.pointer(*min(docks), buttons)
 
     def _round(self, number):
         window = self.watch.create_resource_object("window", number)
@@ -387,6 +452,8 @@ class Screen:
         gap, radius = (DOCK_GAP, DOCK_RADIUS) if dock else (0, MENU_RADIUS)
         plain = dock and size.width in widths or min(size.width, size.height - 2 * gap) < 2 * radius
         rows = [(0, 0, size.width, size.height)] if plain else round_rows(size.width, size.height - 2 * gap, radius, gap)
+        if dock and not plain and size.width < 200:
+            rows = [] if min(widths) < 720 else round_rows(size.width - gap, size.height - 2 * gap, radius, gap)
         window.shape_rectangles(outline.SO.Set, outline.SK.Bounding, 0, 0, 0, rows)
         self.watch.flush()
 
