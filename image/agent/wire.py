@@ -16,8 +16,7 @@ def pack_json(message):
 
 
 async def read(reader):
-    size, kind, screen = HEAD.unpack(await reader.readexactly(HEAD.size))
+    size, _, _ = HEAD.unpack(await reader.readexactly(HEAD.size))
     if size > LIMIT:
         raise ValueError("message too large")
-    payload = await reader.readexactly(size)
-    return kind, screen, json.loads(payload) if kind == JSON else payload
+    return json.loads(await reader.readexactly(size))

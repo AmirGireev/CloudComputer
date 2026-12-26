@@ -1,12 +1,10 @@
 # Checks that every screen gets its own random background and a chosen picture stays.
-import os
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, "/opt/cloudpc/agent")
-
 import walls
 
 

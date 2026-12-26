@@ -5,7 +5,6 @@ import sys
 import unittest
 
 sys.path.insert(0, "/opt/cloudpc/agent")
-import files
 import twin
 
 HOME = "/home/pc/twintest"
@@ -13,7 +12,7 @@ HOME = "/home/pc/twintest"
 
 class TwinTest(unittest.TestCase):
     def setUp(self):
-        self.books, self.homes = {}, {}
+        self.homes = {}
         shutil.rmtree(HOME, ignore_errors=True)
         for side in "ab":
             self.homes[side] = f"/tmp/twin-{side}"

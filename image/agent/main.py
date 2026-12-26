@@ -42,7 +42,7 @@ class Agent:
 
     async def connected(self, reader, writer):
         try:
-            _, _, hello = await asyncio.wait_for(wire.read(reader), 5)
+            hello = await asyncio.wait_for(wire.read(reader), 5)
             if hello.get("token") != TOKEN:
                 return
             if "unpack" in hello:
@@ -52,7 +52,7 @@ class Agent:
             self.writer = writer
             self.emit(wire.pack_json({"op": "ready", "version": VERSION, "screens": [s.describe() for s in self.screens.values()]}))
             while True:
-                _, _, message = await wire.read(reader)
+                message = await wire.read(reader)
                 screen = self.screens.get(message.get("screen"))
                 if message["op"] in ("pointer", "key", "leave", "resize"):
                     if screen:
@@ -95,10 +95,6 @@ class Agent:
             known = await work(card.use, m["programs"], m["picture"])
             media.pace.card = card.state["picture"]
             return known
-        if op == "dragged":
-            return await screen.dragged()
-        if op == "open":
-            return await screen.open(m["paths"])
         if op == "list":
             return await work(files.listing, m["path"])
         if op == "install":
@@ -145,6 +141,10 @@ class Agent:
             return await work(files.clean, m["folder"])
         if not screen:
             raise ValueError("this screen is not open")
+        if op == "dragged":
+            return await screen.dragged()
+        if op == "open":
+            return await screen.open(m["paths"])
         if op == "stream":
             return screen.stream(m["codecs"], m["part"])
         if op == "sound":
@@ -162,7 +162,7 @@ class Agent:
         if op == "paste":
             return await screen.paste(m["text"])
         if op == "thumb":
-            return await work(screen.thumbnail, m.get("part", 0), m.get("width", 320))
+            return await work(screen.thumbnail, m["part"], m["width"])
         if op in ("act", "run"):
             hands = screen.hands.setdefault(m["who"], Hands(screen, m["who"]))
             if m.get("size"):
@@ -219,23 +219,16 @@ class Agent:
             if not self.screens:
                 await asyncio.to_thread(looks.place)
             number = next(n for n in range(1, MAX_SCREENS + 1) if n not in self.screens)
-            screen = Screen(number, m["person"], m["name"], m["width"], m["height"], m.get("phone", False), self.emit)
+            screen = Screen(number, m["person"], m["width"], m["height"], m.get("phone", False), self.emit)
             try:
                 await screen.start()
             except Exception:
-                await self.discard(screen)
+                screen.kill(signal.SIGKILL)
                 raise
             self.screens[number] = screen
             if not self.warmed:
                 self.warmed = await asyncio.create_subprocess_exec("python3", looks.__file__, "warm", stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
             return screen.describe()
-
-    async def discard(self, screen):
-        for process in screen.processes:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
 
 
 async def main():
@@ -244,7 +237,7 @@ async def main():
     os.chown(RUN, UID, UID)
     os.makedirs(found.FOUND)
     for leftover in os.listdir("/tmp"):
-        if leftover.startswith(".X") or leftover.startswith("dbus-") or leftover.endswith(".log"):
+        if leftover.startswith((".X", "dbus-")) or leftover.endswith(".log"):
             path = os.path.join("/tmp", leftover)
             shutil.rmtree(path) if os.path.isdir(path) and not os.path.islink(path) else os.remove(path)
     os.makedirs("/tmp/.X11-unix")
@@ -277,4 +270,4 @@ async def main():
 
 
 if __name__ == "__main__":
-    sys.exit(asyncio.run(main()))
+    asyncio.run(main())

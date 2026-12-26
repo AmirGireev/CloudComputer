@@ -10,11 +10,10 @@ ON = "/run/cloudpc/card"
 SURFACELESS, RENDERER, OPENGL = 0x31DD, 0x1F01, 0x30A2
 TEST = "videotestsrc num-buffers=4 ! video/x-raw,format=BGRx,width=640,height=360 ! {encoder} ! fakesink"
 
-
 state = {"programs": {}, "picture": False}
 
 
-def variables(name=""):
+def variables(name):
     found = {"LD_LIBRARY_PATH": WINDOWS, "GALLIUM_DRIVER": "d3d12"}
     return {**found, "MESA_D3D12_DEFAULT_ADAPTER_NAME": name} if name else found
 

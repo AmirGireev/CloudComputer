@@ -20,7 +20,7 @@ def icon(name, folder):
     return "folder" if folder else next((known for pattern, known in ICONS if re.fullmatch(pattern, end)), "text-x-generic")
 
 
-def look(top=HOME):
+def look(top):
     items, looked, folders = [], 0, [(top, 1)]
     while folders and looked < LOOKED:
         folder, depth = folders.pop(0)
@@ -42,7 +42,7 @@ def look(top=HOME):
     return {path: folder for _, path, folder in sorted(items, reverse=True)[:MOST]}
 
 
-def entry(path, folder, top=HOME):
+def entry(path, folder, top):
     name, place = os.path.basename(path), os.path.relpath(os.path.dirname(path), top)
     clean = [text.encode(errors="replace").decode().replace("\\", "\\\\") for text in (name, "Home" if place == "." else place)]
     address = quote(path.encode(errors="surrogateescape"), safe="/").replace("%", "%%")

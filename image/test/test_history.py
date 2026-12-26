@@ -4,7 +4,9 @@ import pathlib
 import shutil
 import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 sys.path.insert(0, "/opt/cloudpc/agent")
 import files
@@ -16,20 +18,16 @@ class HistoryTest(unittest.TestCase):
         self.top, self.store = tempfile.mkdtemp(dir="/srv"), tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.top)
         self.addCleanup(shutil.rmtree, self.store)
-        self.packages, self.asked = {"base"}, []
-        self.old = history.STORE, files.SHARED, files.installed, files.install, history.subprocess.run
-        history.STORE, files.SHARED = self.store, (self.top,)
-        files.installed = lambda: set(self.packages)
-        files.install = lambda names: self.packages.update(names)
-        history.subprocess = type("Fake", (), {"run": self.removed})
-
-    def tearDown(self):
-        import subprocess
-        history.subprocess = subprocess
-        history.STORE, files.SHARED, files.installed, files.install, _ = self.old
+        self.packages = {"base"}
+        for place, name, value in (
+            (history, "STORE", self.store), (files, "SHARED", (self.top,)), (files, "installed", lambda: set(self.packages)),
+            (files, "install", lambda names: self.packages.update(names)), (history, "subprocess", types.SimpleNamespace(run=self.removed)),
+        ):
+            fake = mock.patch.object(place, name, value)
+            fake.start()
+            self.addCleanup(fake.stop)
 
     def removed(self, command, **_):
-        self.asked.append(command)
         self.packages -= set(command)
 
     def put(self, name, text, mode=0o644):
@@ -51,7 +49,8 @@ class HistoryTest(unittest.TestCase):
         return found
 
     def test_back_and_forth(self):
-        text, tool, gone = self.put("notes.txt", "one"), self.put("bin/tool", "run", 0o755), self.put("deep/down/old.txt", "old")
+        self.put("notes.txt", "one")
+        tool, gone = self.put("bin/tool", "run", 0o755), self.put("deep/down/old.txt", "old")
         os.symlink("notes.txt", f"{self.top}/link")
         os.mkdir(f"{self.top}/empty")
         os.chown(gone, 1000, 1000)
@@ -78,7 +77,6 @@ class HistoryTest(unittest.TestCase):
         history.back(undo["id"], "two")
         self.assertEqual(self.seen(), after)
         self.assertEqual(self.packages, {"base", "added"})
-        self.assertEqual(text, f"{self.top}/notes.txt")
 
     def test_nothing_new_is_not_saved_again(self):
         self.put("a.txt", "a")

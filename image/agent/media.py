@@ -101,7 +101,7 @@ class Pipeline:
 
 
 class VideoStream(Pipeline):
-    def __init__(self, display, codec, on_packet, region, on_broken=None, bitrate=8000):
+    def __init__(self, display, codec, on_packet, region, on_broken):
         left, top, width, height = region
         self.last, self.repeat, self.turn = None, 3, 0
         self.card, self.pixels, self.on_broken = codec == "h264" and pace.card, width * height, on_broken
@@ -109,7 +109,7 @@ class VideoStream(Pipeline):
         super().__init__(
             f"ximagesrc name=source display-name={display} use-damage=false show-pointer=false startx={left} starty={top} endx={left + width - 1} endy={top + height - 1} ! video/x-raw,framerate={FPS}/1"
             f" ! identity name=gate ! queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream"
-            f" ! {encoder.format(bitrate=bitrate)} ! appsink name=out sync=false emit-signals=true max-buffers=8",
+            f" ! {encoder.format(bitrate=8000)} ! appsink name=out sync=false emit-signals=true max-buffers=8",
             on_packet,
         )
         self.source = self.pipeline.get_by_name("source").get_static_pad("src")
@@ -119,7 +119,7 @@ class VideoStream(Pipeline):
         super()._error(_bus, message)
         self.broken = True
         self.parked.set()
-        if self.card and self.on_broken:
+        if self.card:
             pace.card = False
             self.on_broken()
 

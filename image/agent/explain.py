@@ -18,15 +18,15 @@ SETTINGS = re.compile(rf"^{files.HOME}/\.|/\.git/")
 MOST_FILES, MOST_LINES, MOST_WORDS, MOST_XML = 150, 8, 400_000, 20_000_000
 
 
-def texts(node, *ends):
-    return "".join(part.text or "" for part in node.iter() if part.tag.endswith(ends)).strip()
+def texts(node, end):
+    return "".join(part.text or "" for part in node.iter() if part.tag.endswith(end)).strip()
 
 
 def number(name):
     return int(re.search(r"(\d+)\.xml$", name)[1])
 
 
-def cells(archive, names, read):
+def cells(names, read):
     shared = [texts(item, "}t") for item in read("xl/sharedStrings.xml")] if "xl/sharedStrings.xml" in names else []
     sheets = sorted((name for name in names if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", name)), key=number)
     for sheet in sheets:
@@ -56,7 +56,7 @@ def office(data):
         if slides:
             return [f"Slide {number(name)}: {texts(part, '}t')}" for name in slides for part in read(name).iter() if part.tag.endswith("}p") and texts(part, "}t")]
         if "xl/workbook.xml" in names:
-            return list(cells(archive, names, read))
+            return list(cells(names, read))
         if "content.xml" in names:
             return ["".join(part.itertext()).strip() for part in read("content.xml").iter() if part.tag.endswith(("}p", "}h"))]
     return None
@@ -127,8 +127,6 @@ def explained(plan, folder, branch):
     left = MOST_FILES
     for entry in sorted(plan, key=lambda entry: entry["action"] != "conflict"):
         path, theirs = entry["path"], f"{folder}/theirs{entry['path']}"
-        entry.pop("ours", None)
-        entry.pop("theirs", None)
         if left <= 0 or SETTINGS.search(path):
             continue
         left -= 1

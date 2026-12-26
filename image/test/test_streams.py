@@ -15,33 +15,33 @@ SCRIPT = textwrap.dedent("""
     seen = []
     seat._packet = lambda kind, data, key, part=0: seen.append(kind)
     for _ in range(60):
-        seat._watch(["h264"], 0)
-        seat._watch(["h264", "jpeg"], 2)
-        seat._watch(["h264"], 3)
+        seat.stream(["h264"], 0)
+        seat.stream(["h264", "jpeg"], 2)
+        seat.stream(["h264"], 3)
         time.sleep(0.03)
-        seat._watch(["h264", "jpeg"], 0)
-        seat._watch(["h264"], 2)
-        seat._watch([], 3)
+        seat.stream(["h264", "jpeg"], 0)
+        seat.stream(["h264"], 2)
+        seat.stream([], 3)
         time.sleep(0.03)
     seat.parts = {part: (320, 800) for part in range(4)}
     for turn in range(60):
         for part in range(4):
-            seat._watch(["h264"], part)
+            seat.stream(["h264"], part)
             time.sleep(turn % 12 / 1000)
         for part in range(4):
-            seat._watch([], part)
-    seat._watch(["h264"], 0)
+            seat.stream([], part)
+    seat.stream(["h264"], 0)
     old = weakref.ref(seat.streams[0, "h264"])
-    seat._watch([], 0)
+    seat.stream([], 0)
     gc.collect()
     assert old() is None, "a stopped recording stays in memory"
-    seat._watch(["h264"], 0)
-    seat._watch(["h264"], 2)
+    seat.stream(["h264"], 0)
+    seat.stream(["h264"], 2)
     del seat.parts[2]
-    seat._watch(["h264"], 2)
+    seat.stream(["h264"], 2)
     assert not [key for key in seat.streams if key[0]], "a closed screen is still recorded"
     seen.clear()
-    seat.keyframe()
+    seat.keyframe(0)
     time.sleep(1)
     server.kill()
     print("pictures" if seen else "nothing", flush=True)

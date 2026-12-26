@@ -2,8 +2,8 @@
 import asyncio
 import base64
 import io
-import signal
 import os
+import signal
 
 from PIL import Image
 from Xlib import XK
@@ -17,7 +17,7 @@ NAMES = {
     "space": "space", "up": "Up", "down": "Down", "left": "Left", "right": "Right", "home": "Home", "end": "End", "pageup": "Page_Up", "pagedown": "Page_Down",
     "page_up": "Page_Up", "page_down": "Page_Down", "insert": "Insert",
 }
-LONGEST_WAIT, OUTPUT = 30, 12_000
+LONGEST_WAIT, LONGEST_RUN, OUTPUT = 30, 60, 12_000
 
 
 def sym_of(char):
@@ -50,9 +50,6 @@ class Hands:
         if part != self.part:
             self.x, self.y = width // 2, height // 2
         self.part, self.wide, self.high, self.scale = part, wide, high, min(wide / width, high / height)
-
-    def edges(self):
-        return self.screen.parts[self.part] if hasattr(self.screen, "parts") else (self.screen.width, self.screen.height)
 
     async def act(self, name, given):
         if name == "screenshot":
@@ -88,14 +85,14 @@ class Hands:
         return max(0, min(LONGEST_WAIT, float(given["duration"])))
 
     def place(self, point):
-        width, height = self.edges()
+        width, height = self.screen.parts[self.part]
         x, y = int(point[0] / self.scale), int(point[1] / self.scale)
         if not (0 <= x < width and 0 <= y < height):
             raise ValueError(f"{int(point[0])}, {int(point[1])} is outside the screen, which is {int(width * self.scale)} by {int(height * self.scale)}")
         return x, y
 
     def region(self, box):
-        width, height = self.edges()
+        width, height = self.screen.parts[self.part]
         left, top, right, bottom = (int(value / self.scale) for value in box)
         left, right = max(0, left), min(width, right)
         top, bottom = max(0, top), min(height, bottom)
@@ -177,7 +174,7 @@ class Hands:
         await self.screen.settle()
 
     def picture(self, box=None):
-        image = self.screen.capture(self.part) if self.part else self.screen.capture()
+        image = self.screen.capture(self.part)
         if box:
             image = image.crop(box)
         scale = min(self.wide / image.width, self.high / image.height)
@@ -191,7 +188,7 @@ class Hands:
         image.save(out, "JPEG", quality=85)
         return base64.b64encode(out.getvalue()).decode()
 
-    async def run(self, command, seconds=60):
+    async def run(self, command):
         process = await asyncio.create_subprocess_exec(
             "bash", "-c", command, env=self.screen.env(), cwd=self.screen.env()["HOME"], user=1000, group=1000, extra_groups=[],
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True,
@@ -205,11 +202,11 @@ class Hands:
                     del parts[1:-1]
 
         try:
-            await asyncio.wait_for(read(), seconds)
+            await asyncio.wait_for(read(), LONGEST_RUN)
             code = await process.wait()
         except asyncio.TimeoutError:
             os.killpg(process.pid, signal.SIGKILL)
-            code = f"stopped after {seconds} seconds"
+            code = f"stopped after {LONGEST_RUN} seconds"
         text = b"".join(parts).decode(errors="replace")
         if len(text) > OUTPUT:
             text = f"{text[:OUTPUT // 2]}\n[shortened]\n{text[-OUTPUT // 2:]}"

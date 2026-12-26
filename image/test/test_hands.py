@@ -12,7 +12,7 @@ async def no_wait(_):
 
 
 class Seat:
-    width, height = 1280, 800
+    width, height, parts = 1280, 800, {0: (1280, 800)}
 
     def __init__(self):
         self.log = []

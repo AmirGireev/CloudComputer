@@ -19,7 +19,7 @@ def chosen(text):
     return items[:50]
 
 
-def dragged(name, limit=1.0):
+def dragged(name):
     x = display.Display(name)
     try:
         drag, uris, place = (x.intern_atom(atom) for atom in ("XdndSelection", "text/uri-list", "CLOUDPC_CARRY"))
@@ -28,15 +28,14 @@ def dragged(name, limit=1.0):
         window = x.screen().root.create_window(0, 0, 1, 1, 0, X.CopyFromParent)
         window.convert_selection(drag, uris, place, X.CurrentTime)
         x.flush()
-        end = time.monotonic() + limit
+        end = time.monotonic() + 1
         while time.monotonic() < end:
             if not x.pending_events() and not select.select([x.fileno()], [], [], 0.05)[0]:
                 continue
             event = x.next_event()
             if event.type == X.SelectionNotify:
                 found = event.property != X.NONE and window.get_full_property(place, X.AnyPropertyType)
-                value = found.value if found else b""
-                return chosen(value.decode(errors="replace") if isinstance(value, bytes) else bytes(value).decode(errors="replace"))
+                return chosen(bytes(found.value).decode(errors="replace") if found else "")
         return []
     finally:
         x.close()

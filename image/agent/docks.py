@@ -10,11 +10,7 @@ SAVED = f"{CONFIG}/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
 
 
 def forget():
-    try:
-        with open(SAVED) as source:
-            text = source.read()
-    except FileNotFoundError:
-        return
+    text = looks.read(SAVED)
     clean = re.sub(r'(<property name="panels" type="array">)((?:\s*<value [^>]*>)+)', lambda m: m[1] + re.sub(r'\s*<value [^>]*value="(?![12]")\d+"/>', "", m[2]), text)
     if clean != text:
         with open(SAVED, "w") as out:
@@ -41,38 +37,21 @@ def settings(monitor):
         yield f"/plugins/plugin-{plugins + 6}/{name}", kind, value
 
 
-def own_file(path, text):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as out:
-        out.write(text)
-    owner = os.stat("/home/pc")
-    os.chown(path, owner.st_uid, owner.st_gid)
-
-
-def read(*paths):
-    for path in paths:
-        try:
-            with open(path) as source:
-                return source.read()
-        except FileNotFoundError:
-            continue
-    return ""
-
-
 def copy_looks(monitors):
-    dock = read(f"{CONFIG}/panel/docklike-3.rc", "/etc/skel/.config/xfce4/panel/docklike-3.rc") or "[user]\n"
+    own = f"{CONFIG}/panel/docklike-3.rc"
+    dock = looks.read(own if os.path.exists(own) else "/etc/skel/.config/xfce4/panel/docklike-3.rc") or "[user]\n"
     if "onlyDisplayScreen" not in dock:
         dock = dock.rstrip() + "\nonlyDisplayScreen=true\n"
-        own_file(f"{CONFIG}/panel/docklike-3.rc", dock)
-    menu = read("/etc/skel/.config/xfce4/panel/whiskermenu-2.rc")
+        looks.write(own, dock, True)
+    menu = looks.read("/etc/skel/.config/xfce4/panel/whiskermenu-2.rc")
     for monitor in range(1, monitors):
-        own_file(f"{CONFIG}/panel/docklike-{10 * monitor + 3}.rc", dock)
+        looks.write(f"{CONFIG}/panel/docklike-{10 * monitor + 3}.rc", dock, True)
         if menu:
-            own_file(f"{CONFIG}/panel/whiskermenu-{10 * monitor + 2}.rc", menu)
+            looks.write(f"{CONFIG}/panel/whiskermenu-{10 * monitor + 2}.rc", menu, True)
 
 
 def helper(screen):
-    bus = read(f"{screen.env()['XDG_RUNTIME_DIR']}/bus").strip()
+    bus = looks.read(f"{screen.env()['XDG_RUNTIME_DIR']}/bus").strip()
 
     async def run(*command):
         process = await asyncio.create_subprocess_exec(
@@ -90,11 +69,11 @@ async def arrange(screen, monitors):
         return
     await asyncio.to_thread(copy_looks, monitors)
 
-    def change(channel, path, kind, *values):
+    def change(path, kind, *values):
         several = ["-a"] if path.endswith(("plugin-ids", "/panels")) else []
-        return run("xfconf-query", "-c", channel, "-p", path, "-n", *several, *(part for value in values for part in ("-t", kind, "-s", value)))
+        return run("xfconf-query", "-c", "xfce4-panel", "-p", path, "-n", *several, *(part for value in values for part in ("-t", kind, "-s", value)))
 
     for monitor in range(1, monitors):
-        await asyncio.gather(*(change("xfce4-panel", *setting) for setting in settings(monitor)))
-    await change("xfce4-panel", "/panels", "int", *(str(number) for number in range(1, 2 * monitors + 1)))
+        await asyncio.gather(*(change(*setting) for setting in settings(monitor)))
+    await change("/panels", "int", *(str(number) for number in range(1, 2 * monitors + 1)))
     await run("xfce4-panel", "--restart")

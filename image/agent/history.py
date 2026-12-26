@@ -98,9 +98,10 @@ def walk(folder, packaged):
 
 
 def look(before, gentle):
-    now = {}
+    now, found = {}, twin.from_packages()
+    packaged = {path for path in found if not os.path.isdir(path)} | {"/".join(path.split("/")[:3]) for path in found if path.startswith("/opt/")}
     for top in (*files.SHARED, *glob.glob(f"{files.STATE}/merged-*")):
-        for path, info in walk(top, PACKAGED.get()):
+        for path, info in walk(top, packaged):
             plain = [stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid]
             if stat.S_ISDIR(info.st_mode):
                 now[path] = ["d", *plain, 0, 0, 0, ""]
@@ -122,19 +123,6 @@ def look(before, gentle):
     return now
 
 
-class Packaged:
-    known = None
-
-    def get(self):
-        if self.known is None:
-            found = twin.from_packages()
-            self.known = {path for path in found if not os.path.isdir(path)} | {"/".join(path.split("/")[:3]) for path in found if path.startswith("/opt/")}
-        return self.known
-
-
-PACKAGED = Packaged()
-
-
 def differs(one, other):
     return one is None or other is None or [one[KIND], one[MODE], one[WHAT]] != [other[KIND], other[MODE], other[WHAT]]
 
@@ -150,7 +138,6 @@ def names(paths, most=4):
 
 def take(label="", kind="auto", gentle=False):
     with Lock():
-        PACKAGED.known = None
         saves = listed()
         if kind == "auto" and shutil.disk_usage(STORE).free < FREE:
             return None

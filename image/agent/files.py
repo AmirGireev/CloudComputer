@@ -38,7 +38,7 @@ def listing(path):
             continue
         items.append({"name": entry.name, "folder": entry.is_dir(), "size": info.st_size, "changed": info.st_mtime})
     items.sort(key=lambda item: (not item["folder"], item["name"].lower()))
-    return {"path": os.path.relpath(folder, HOME).replace(".", "", 1) if folder == HOME else os.path.relpath(folder, HOME), "items": items}
+    return {"path": "" if folder == HOME else os.path.relpath(folder, HOME), "items": items}
 
 
 def run(*command, **options):
@@ -170,10 +170,6 @@ def decide(ours, base, theirs):
     return "conflict", None
 
 
-def preview(data):
-    return data[:4000].decode(errors="replace") if is_text(data) else None
-
-
 def merge_plan(folder, branch, paths):
     plan = []
     for path in spread(folder, paths):
@@ -183,7 +179,7 @@ def merge_plan(folder, branch, paths):
             continue
         entry = {"path": path, "action": action}
         if action == "conflict":
-            entry.update(ours=preview(sides[0]), theirs=preview(sides[2]), oursGone=sides[0] is None, theirsGone=sides[2] is None)
+            entry.update(oursGone=sides[0] is None, theirsGone=sides[2] is None)
         plan.append(entry)
     return plan
 
@@ -274,15 +270,14 @@ def prepared(name):
 
 
 def install(packages, folder=None):
-    wanted = [name for name in packages if re.fullmatch(r"[a-z0-9][a-z0-9+.:-]*", name)]
-    wanted = [name for name in wanted if name not in installed()]
+    now = installed()
+    wanted = [name for name in packages if re.fullmatch(r"[a-z0-9][a-z0-9+.:-]*", name) and name not in now]
     if not wanted:
         return {"installed": [], "failed": []}
     if extras.GEMINI_NAME in wanted:
         extras.add_gemini()
-        wanted.remove(extras.GEMINI_NAME)
-        if not wanted:
-            return {"installed": [extras.GEMINI_NAME], "failed": []}
+        done = install([name for name in wanted if name != extras.GEMINI_NAME], folder)
+        return {**done, "installed": [extras.GEMINI_NAME, *done["installed"]]}
     env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive", "LC_ALL": "C.UTF-8", "PKGSYSTEM_ENABLE_FSYNC": "0"}
     run("dpkg", "--configure", "-a", "--force-confold", env=env)
     archives = []
@@ -292,11 +287,14 @@ def install(packages, folder=None):
     if len(archives) >= len(wanted):
         run(*apt, "--no-download", *archives, env=env)
     lean = [name for name in wanted if name in extras.LEAN]
-    if lean and [prepared(name) for name in lean]:
+    if lean:
+        for name in lean:
+            prepared(name)
         run("apt-get", "update", "-qq", env=env)
         run(*apt, "--no-install-recommends", *lean, env=env)
         extras.settle()
-    missing = [name for name in wanted if name not in installed()]
+    now = installed()
+    missing = [name for name in wanted if name not in now]
     if missing:
         ready = {name: prepared(name) for name in missing}
         run("apt-get", "update", "-qq", env=env)

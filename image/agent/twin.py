@@ -135,12 +135,6 @@ def first_wins(mine, theirs):
     return (mine_at, mine["v"]) > (theirs["at"], theirs["v"])
 
 
-def put(source, path):
-    if os.path.isdir(path) and not os.path.islink(path):
-        os.rmdir(path)
-    files.place(source, path)
-
-
 def drop(path):
     if os.path.isdir(path) and not os.path.islink(path):
         try:
@@ -171,7 +165,9 @@ def take(path, entry, source):
         if not os.path.isdir(path):
             files.own_parents(f"{path}/x")
     else:
-        put(source, path)
+        if os.path.isdir(path) and not os.path.islink(path):
+            os.rmdir(path)
+        files.place(source, path)
 
 
 def absorb(folder, entries, mine_label, their_label):

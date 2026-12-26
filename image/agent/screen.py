@@ -5,7 +5,6 @@ import io
 import os
 import signal
 import struct
-import time
 
 from PIL import Image
 from Xlib import X, Xatom, display, error
@@ -52,8 +51,8 @@ def round_rows(width, height, radius, top=0):
 
 
 class Screen:
-    def __init__(self, number, person, name, width, height, phone, emit):
-        self.number, self.person, self.name, self.phone, self.emit = number, person, name, phone, emit
+    def __init__(self, number, person, width, height, phone, emit):
+        self.number, self.person, self.phone, self.emit = number, person, phone, emit
         self.parts, self.shaping, self.goal = {0: fitting(width, height)}, asyncio.Lock(), {}
         self.docking, self.docked = asyncio.Lock(), 1
         self.display = f":{number}"
@@ -131,11 +130,13 @@ class Screen:
             print("the background stays as it was:", repr(problem), flush=True)
             return ""
 
-    async def trust(self):
+    def _desktop_env(self):
         with open(f"{RUN}/{self.number}/bus") as source:
-            bus = source.read().strip()
+            return {**self.env(), "DBUS_SESSION_BUS_ADDRESS": source.read().strip()}
+
+    async def trust(self):
         process = await asyncio.create_subprocess_exec(
-            "python3", looks.__file__, "trust", env={**self.env(), "DBUS_SESSION_BUS_ADDRESS": bus}, user=UID, group=UID, stderr=asyncio.subprocess.DEVNULL,
+            "python3", looks.__file__, "trust", env=self._desktop_env(), user=UID, group=UID, stderr=asyncio.subprocess.DEVNULL,
         )
         await process.wait()
 
@@ -170,12 +171,15 @@ class Screen:
             task.cancel()
         self.rfb.close()
         for sig in (signal.SIGTERM, signal.SIGKILL):
-            for process in reversed(self.processes):
-                try:
-                    os.killpg(process.pid, sig)
-                except ProcessLookupError:
-                    pass
+            self.kill(sig)
             await asyncio.sleep(0.4)
+
+    def kill(self, sig):
+        for process in reversed(self.processes):
+            try:
+                os.killpg(process.pid, sig)
+            except ProcessLookupError:
+                pass
 
     def push(self, message):
         if message["op"] == "resize":
@@ -205,11 +209,10 @@ class Screen:
         return await asyncio.to_thread(carry.dragged, self.display) if self.carrying else []
 
     async def open(self, paths):
-        with open(f"{RUN}/{self.number}/bus") as source:
-            bus = source.read().strip()
+        env = self._desktop_env()
         for path in paths[:10]:
             await asyncio.create_subprocess_exec(
-                "exo-open", files.inside_home(path), env={**self.env(), "DBUS_SESSION_BUS_ADDRESS": bus}, cwd=HOME, user=UID, group=UID, start_new_session=True,
+                "exo-open", files.inside_home(path), env=env, cwd=HOME, user=UID, group=UID, start_new_session=True,
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
             )
 
@@ -294,8 +297,8 @@ class Screen:
             if active:
                 await self._calm()
             for part in old:
-                self._watch([name for number, name in active if number == part], part)
-            self.announce()
+                self.stream([name for number, name in active if number == part], part)
+            self.emit(wire.pack_json({"op": "size", "screen": self.number, **self.sizes()}))
             if not wanted:
                 raise RuntimeError("the screen could not change its size")
             if windows and len(old) > 1:
@@ -319,10 +322,13 @@ class Screen:
         finally:
             connection.close()
 
+    def _clients(self):
+        found = self.root.get_full_property(self.watch.intern_atom("_NET_CLIENT_LIST"), Xatom.WINDOW)
+        return found.value if found else ()
+
     def _windows(self):
         atom = self.watch.intern_atom
-        found = self.root.get_full_property(atom("_NET_CLIENT_LIST"), Xatom.WINDOW)
-        for number in found.value if found else ():
+        for number in self._clients():
             window = self.watch.create_resource_object("window", number)
             try:
                 kind = window.get_full_property(atom("_NET_WM_WINDOW_TYPE"), Xatom.ATOM)
@@ -377,9 +383,6 @@ class Screen:
         message = xevent.ClientMessage(window=window, client_type=self.watch.intern_atom(name), data=(32, data))
         self.root.send_event(message, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
 
-    def announce(self):
-        self.emit(wire.pack_json({"op": "size", "screen": self.number, **self.sizes()}))
-
     def sizes(self):
         return {"parts": [{"part": part, "width": width, "height": height} for part, (width, height) in self.parts.items()]}
 
@@ -388,7 +391,7 @@ class Screen:
             self.stream([], part)
         self.listen(False)
 
-    def _watch(self, codecs, part):
+    def stream(self, codecs, part):
         if part not in self.parts:
             codecs = []
         extra = [k for k in self.streams if k[0] == part and k[1] not in codecs]
@@ -414,11 +417,8 @@ class Screen:
 
     def _again(self, part):
         codecs = [name for number, name in self.streams if number == part]
-        self._watch([], part)
-        self._watch(codecs, part)
-
-    def stream(self, codecs, part=0):
-        self._watch(codecs, part)
+        self.stream([], part)
+        self.stream(codecs, part)
 
     def listen(self, on):
         if on and self.has_sound and not self.audio:
@@ -431,7 +431,7 @@ class Screen:
     def _packet(self, kind, data, key, part=0):
         self.loop.call_soon_threadsafe(self.emit, wire.pack(kind, self.number + PART * part, bytes([key]) + data))
 
-    def keyframe(self, part=0):
+    def keyframe(self, part):
         for (number, _), stream in self.streams.items():
             if number == part:
                 stream.keyframe()
@@ -470,8 +470,7 @@ class Screen:
             self._fill_phone()
 
     def _find_round(self):
-        found = self.root.get_full_property(self.watch.intern_atom("_NET_CLIENT_LIST"), Xatom.WINDOW)
-        current = set(found.value) if found else set()
+        current = set(self._clients())
         self.rounded = {number: size for number, size in self.rounded.items() if number in current}
         for number in current - self.rounded.keys():
             window = self.watch.create_resource_object("window", number)
@@ -554,13 +553,14 @@ class Screen:
         self.phone = phone
 
     def _fill_phone(self):
-        atom = self.watch.intern_atom
-        found = self.root.get_full_property(atom("_NET_CLIENT_LIST"), Xatom.WINDOW)
-        current = set(found.value) if found else set()
+        atom, current = self.watch.intern_atom, set(self._clients())
         for number in current - self.windows:
             window = self.watch.create_resource_object("window", number)
-            kind = window.get_full_property(atom("_NET_WM_WINDOW_TYPE"), Xatom.ATOM)
-            if window.get_wm_transient_for() or (kind and atom("_NET_WM_WINDOW_TYPE_NORMAL") not in kind.value):
+            try:
+                kind = window.get_full_property(atom("_NET_WM_WINDOW_TYPE"), Xatom.ATOM)
+                if window.get_wm_transient_for() or (kind and atom("_NET_WM_WINDOW_TYPE_NORMAL") not in kind.value):
+                    continue
+            except error.XError:
                 continue
             self._ask(window, "_NET_WM_STATE", [1, atom("_NET_WM_STATE_MAXIMIZED_VERT"), atom("_NET_WM_STATE_MAXIMIZED_HORZ"), 1, 0])
         self.windows = current
@@ -589,7 +589,7 @@ class Screen:
         self.clip = text
         await self._xclip("-i", text=text)
 
-    def capture(self, part=0):
+    def capture(self, part):
         connection = display.Display(self.display)
         try:
             root = connection.screen().root
@@ -601,7 +601,7 @@ class Screen:
         finally:
             connection.close()
 
-    def thumbnail(self, part=0, width=320):
+    def thumbnail(self, part, width):
         picture = self.capture(part)
         picture.thumbnail((width, width))
         out = io.BytesIO()
@@ -609,4 +609,4 @@ class Screen:
         return base64.b64encode(out.getvalue()).decode()
 
     def describe(self):
-        return {"screen": self.number, "person": self.person, **self.sizes(), "phone": self.phone, "since": time.time()}
+        return {"screen": self.number, "person": self.person, **self.sizes(), "phone": self.phone}

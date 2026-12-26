@@ -72,7 +72,7 @@ class RfbInput:
                 body = await read(size)
                 if flags & 0x80000000:
                     self.can_fence.set()
-                    self.writer.write(struct.pack(">BxxxIB", 248, flags & 0x7FFFFFFF & 7, size) + body)
+                    self.writer.write(struct.pack(">BxxxIB", 248, flags & 7, size) + body)
                 elif body in self.fences and not self.fences[body].done():
                     self.fences[body].set_result(None)
 
