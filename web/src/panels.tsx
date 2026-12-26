@@ -1,15 +1,12 @@
-// Holds the windows for inviting, handing over, files, programs, branching and merging.
+// Holds the windows for inviting, handing over, files, programs and copies.
 import { ArrowUp, Check, Copy, Download, File as FileIcon, Folder, FolderOpen, FolderUp, RefreshCw, Save, Upload, UserMinus } from "lucide-react";
 import qrcode from "qrcode-generator";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FileList, MergeChoice, MergeFile, MergePlan, MergeResult, Pc, Sharing } from "../../shared/protocol.ts";
+import type { FileList, Pc, Sharing } from "../../shared/protocol.ts";
 import { api, errorText } from "./api.ts";
-import { goBack } from "./history.tsx";
 import { live, useLive } from "./live.ts";
 import { Face, Panel, sizeText, useTask } from "./parts.tsx";
 import { picked, useUploads } from "./uploads.tsx";
-
-const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 function Code({ text }: { text: string }) {
   const code = qrcode(0, "M");
@@ -211,103 +208,6 @@ export function NewBranch({ pc, onClose, onDone }: { pc: Pc; onClose: () => void
         <p className="quiet">Save your work first, open windows are not copied. Everyone in here pauses until the copy is made.</p>
         <footer><button type="submit" className="main" disabled={!!busy}>{busy ? "Copying the PC" : "Make the copy"}</button></footer>
       </form>
-    </Panel>
-  );
-}
-
-const ACTIONS: Record<MergeFile["action"], string> = { add: "New", change: "Changed", merge: "Both changed it, combined", delete: "Deleted", conflict: "Both changed it" };
-const short = (path: string) => path.replace(/^\/home\/pc\//, "");
-
-export function Merge({ pc, family, onClose, onDone }: { pc: Pc; family: Pc[]; onClose: () => void; onDone: (into: Pc) => void }) {
-  const [from, setFrom] = useState(pc.id);
-  const [into, setInto] = useState(pc.parent ?? family.find((p) => p.parent === pc.id)?.id ?? family.find((p) => p.id !== pc.id)!.id);
-  const [plan, setPlan] = useState<MergePlan | null>(null);
-  const [problem, setProblem] = useState("");
-  const [choices, setChoices] = useState<Record<string, MergeChoice>>({});
-  const { busy, run } = useTask();
-  const newest = useRef(0);
-  const compare = useCallback(() => {
-    const number = ++newest.current;
-    setPlan(null);
-    setProblem("");
-    setChoices({});
-    api<MergePlan>("GET", `pcs/${from}/merge?into=${into}`).then((found) => number === newest.current && setPlan(found), (e) => number === newest.current && setProblem(errorText(e)));
-  }, [from, into]);
-  useEffect(compare, [compare]);
-
-  const source = family.find((p) => p.id === from) ?? pc, target = family.find((p) => p.id === into) ?? pc;
-  const conflicts = plan?.files.filter((f) => f.action === "conflict") ?? [];
-  const clear = plan?.files.filter((f) => f.action !== "conflict") ?? [];
-  const open = conflicts.filter((f) => !choices[f.path]).length;
-  const nothing = plan && !plan.files.length && !plan.programs.length;
-  const all = (side: MergeChoice) => setChoices(Object.fromEntries(conflicts.map((f) => [f.path, side !== "both" ? side : f.oursGone ? "theirs" : f.theirsGone ? "ours" : "both"])));
-  const pick = (next: string, other: string, set: (id: string) => void, swap: (id: string) => void) => {
-    if (next === other) swap(next === from ? into : from);
-    set(next);
-  };
-  const names = family.map((p) => <option key={p.id} value={p.id}>{p.name}{p.parent ? "" : " (main PC)"}</option>);
-  const merge = () => run("merge", async () => {
-    const { counts, skipped, installed, failed, undo } = await api<MergeResult>("POST", `pcs/${from}/merge`, { id: plan!.id, choices });
-    const files = Object.values(counts).reduce((a, b) => a + b, 0);
-    live.toast(`Merged ${count(files, "file")}${installed.length ? ` and ${count(installed.length, "package")}` : ""} into ${target.name}`, "info", undo ? {
-      label: "Undo", run: () => void goBack(target, { id: undo, at: Number(undo) }).catch((e) => live.toast(errorText(e), "problem")),
-    } : undefined);
-    if (failed.length) live.toast(`Could not install in ${target.name}: ${failed.join(", ")}`, "problem");
-    if (skipped.length) live.toast(`Could not merge ${skipped.map(short).join(", ")}`, "problem");
-    onDone(target);
-  });
-
-  return (
-    <Panel title="Merge" onClose={onClose} wide>
-      <div className="pair">
-        <label>Take the changes from<select value={from} disabled={!!busy} onChange={(e) => pick(e.target.value, into, setFrom, setInto)}>{names}</select></label>
-        <label>Put them into<select value={into} disabled={!!busy} onChange={(e) => pick(e.target.value, from, setInto, setFrom)}>{names}</select></label>
-      </div>
-      <p className="quiet">{source.name} stays as it is. {target.name} is saved first, so you can undo the merge at any time in History.</p>
-      {!plan && !problem && <p className="quiet" role="status"><span className="working" /> Comparing both PCs</p>}
-      {problem && <p className="warn">{problem}</p>}
-      {nothing && <p>{target.name} already has everything from {source.name}. There is nothing to merge.</p>}
-      {conflicts.length > 0 && (
-        <fieldset>
-          <legend>{count(conflicts.length, "file was", "files were")} changed on both sides</legend>
-          <div className="actions">
-            <button type="button" onClick={() => all("both")}>Keep both for all</button>
-            <button type="button" onClick={() => all("ours")}>Keep all from {target.name}</button>
-            <button type="button" onClick={() => all("theirs")}>Keep all from {source.name}</button>
-          </div>
-          <small>You can still change single files below.</small>
-        </fieldset>
-      )}
-      {conflicts.map((file) => (
-        <fieldset key={file.path} className="conflict">
-          <legend>{short(file.path)}</legend>
-          <div className="sides">
-            {([["ours", target.name, file.ours, file.oursGone], ["theirs", source.name, file.theirs, file.theirsGone]] as const).map(([side, name, text, gone]) => (
-              <label key={side} data-chosen={choices[file.path] === side}>
-                <span><input type="radio" name={file.path} checked={choices[file.path] === side} onChange={() => setChoices({ ...choices, [file.path]: side })} />Use the one from {name}</span>
-                <pre>{gone ? "Deleted here" : text ?? "No preview for this kind of file"}</pre>
-              </label>
-            ))}
-          </div>
-          {!file.oursGone && !file.theirsGone && <label className="both"><input type="radio" name={file.path} checked={choices[file.path] === "both"} onChange={() => setChoices({ ...choices, [file.path]: "both" })} />Keep both, side by side</label>}
-        </fieldset>
-      ))}
-      {clear.length > 0 && (
-        <details open={clear.length <= 12}>
-          <summary>{count(clear.length, "file")} without problems</summary>
-          <ul className="rows compact">{clear.map((f) => <li key={f.path}><span>{short(f.path)}</span><small>{ACTIONS[f.action]}</small></li>)}</ul>
-        </details>
-      )}
-      {!!plan?.programs.length && (
-        <details open={plan.programs.length <= 8}>
-          <summary>{count(plan.programs.length, "package")} to install in {target.name}</summary>
-          <p className="quiet">{plan.programs.join(", ")}</p>
-        </details>
-      )}
-      <footer>
-        <button type="button" onClick={compare} disabled={!plan || !!busy}><RefreshCw />Compare again</button>
-        <button type="button" className="main" disabled={!plan || !!nothing || open > 0 || !!busy} onClick={() => void merge()}>{busy ? "Merging" : open ? `Choose ${count(open, "file")} first` : `Merge into ${target.name}`}</button>
-      </footer>
     </Panel>
   );
 }
