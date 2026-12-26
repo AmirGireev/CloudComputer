@@ -25,7 +25,8 @@ FLOATING = {"position-locked": ("bool", "true"), "length": ("double", "1"), "len
 CORNER = {**FLOATING, "position": ("string", "p=4;x=0;y=0"), "mode": ("uint", "0"), "size": ("uint", "64"), "icon-size": ("uint", "24")}
 SIDES = {"bottom": ("p=10;x=0;y=0", "0"), "left": ("p=7;x=0;y=0", "1"), "right": ("p=3;x=0;y=0", "1"), "top": ("p=9;x=0;y=0", "0")}
 SIZES = {"small": ("54", "30"), "medium": ("64", "36"), "large": ("76", "46")}
-LAYOUT = "4\n"
+ORDER = ("google-chrome", "ai.storyteller.wordcraft", "ai.storyteller.gridcraft", "ai.storyteller.deckcraft", "com.microsoft.VSCode", "thunar", "xfce4-terminal", "xfce4-screenshooter")
+LAYOUT = "5\n"
 SHORTCUTS = "xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml"
 # They only offer what breaks the dock, the size of the screen or hides windows on a desktop that nobody can reach.
 HIDDEN = ("panel-preferences", "panel-desktop-handler", "vim", "xfce-display-settings", "xfce-workspaces-settings", "xfce-wmtweaks-settings", "xfce4-settings-editor")
@@ -82,6 +83,11 @@ def dock_values():
 
 def with_pin(text, name):
     return re.sub(r"^pinned=.*", lambda pins: pins[0] if f"{name};" in pins[0] else f"{pins[0].rstrip(';')};{name};", text, flags=re.M)
+
+
+def in_order(text):
+    place = lambda name: ORDER.index(name) if name in ORDER else len(ORDER)
+    return re.sub(r"^pinned=(.*)", lambda pins: "pinned=" + "".join(f"{name};" for name in sorted(filter(None, pins[1].split(";")), key=place)), text, flags=re.M)
 
 
 def without_pins(text):
@@ -146,13 +152,15 @@ def prepare():
         write(STYLE, re.sub(r"(@import [^;]*;\n)", rf'\1@import url("file://{LOOK}/dock.css");\n', style, count=1))
     for root, own in (("/etc/skel/.config", False), (f"{HOME}/.config", True)):
         panel = f"/etc/xdg/{PANEL}" if not own else f"{root}/{PANEL}"
-        if own and read(DONE) == LAYOUT:
+        dock, menu = f"{root}/xfce4/panel/docklike-3.rc", f"{root}/xfce4/panel/whiskermenu-2.rc"
+        if own and (done := read(DONE)) in ("4\n", LAYOUT):
             if text := read(panel):
                 write(panel, with_dock(text, clock=False), own)
+            if done != LAYOUT and (text := read(dock)):
+                write(dock, in_order(text), own)
             continue
-        dock, menu = f"{root}/xfce4/panel/docklike-3.rc", f"{root}/xfce4/panel/whiskermenu-2.rc"
         text = read(dock) or read("/etc/skel/.config/xfce4/panel/docklike-3.rc") or "[user]\n"
-        write(dock, with_pin(without_pins(with_values(text, {**DOCK, "iconSize": SIZES[chosen()["size"]][1]})), "xfce4-screenshooter"), own)
+        write(dock, in_order(with_pin(without_pins(with_values(text, {**DOCK, "iconSize": SIZES[chosen()["size"]][1]})), "xfce4-screenshooter")), own)
         if os.path.exists(menu):
             write(menu, with_values(read(menu), {name: value for name, (_, value) in MENU.items()}), own)
         if text := read(panel):
