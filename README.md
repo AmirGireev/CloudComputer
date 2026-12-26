@@ -31,6 +31,7 @@ npm start
 - **Watch and work side by side.** Drag any screen out of the bottom row. It becomes a small live window, or a window of its own for your second monitor.
 - **Phone.** The same link works on a phone, with its own layout and keyboard.
 - **Tools for coding.** VS Code, Node.js, Python, Git, the GitHub command line and SSH are installed, with [ArtCraft](https://getartcraft.com) programs for documents, spreadsheets, slides and PDF files. Chrome, VLC and a program for ZIP, RAR and 7z are installed too. Firefox, Java, C and C++, Go, Rust, PHP and more are one click away, and so are the apps of Claude and ChatGPT. Gemini has no Linux app, so it opens in a Chrome window of its own.
+- **Your own dock.** Right click a program to pin it. A right click on the clock moves the dock to another side or changes its size, and its small arrow folds it away.
 - **Find everything.** The magnifying glass at the bottom searches all installed programs and your files.
 - **Files.** Upload and download files or whole folders, or drag them in. Cloud-PC asks before it copies, and you can cancel and keep working meanwhile. Drag a file from the desktop of the PC out of the picture to save it on your computer, or onto another screen in the row.
 - **Graphics card.** If the computer of the host has a suitable card, the host can switch on **Use it for games and 3D** for a PC. Browser games and 3D pages run smoothly then. The card can also send the picture, which takes work off the processor.
@@ -83,6 +84,7 @@ browser  <-- video, sound, input -->  host (Node.js)  <-->  agent in each PC (Py
 - `web/` is the page (React). It decodes H.264 with WebCodecs and falls back to JPEG pictures.
 - `host/` serves the page, checks who may do what, controls Docker and talks to the AI services.
 - `image/` is the Linux desktop (Debian, Xfce). `image/agent/` runs one virtual screen per person, streams it and keeps everybody's keyboard focus apart.
+- `image/agent/look/desktop.so` is built from `desktop.c` next to it, because the PCs have no compiler. It needs GTK 3 on Debian: `gcc -shared -fPIC -O2 -s desktop.c -o desktop.so $(pkg-config --cflags --libs gtk+-3.0 gio-unix-2.0) -ldl`.
 - `site/` is the website with the download.
 - A copy is a Docker commit. Bringing it back compares each file with the state before the copy, like Git does.
 - The history keeps each version of a file once, for up to 14 days and 5 GB. It covers the home folder and programs, but not browser logins, settings of programs or files over 512 MB.
