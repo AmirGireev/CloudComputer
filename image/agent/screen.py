@@ -12,6 +12,7 @@ from Xlib import X, Xatom, display, error
 from Xlib.ext import shape as outline, xfixes
 from Xlib.protocol import event as xevent
 
+import docks
 import wire
 from arbiter import Arbiter
 from media import KINDS, AudioStream, VideoStream
@@ -21,7 +22,8 @@ UID, HOME = 1000, "/home/pc"
 RUN = "/run/cloudpc"
 PULSE = f"unix:{RUN}/sound"
 DOCK_GAP, DOCK_RADIUS, MENU_RADIUS = 7, 16, 14
-SECOND = 100
+MOST_PARTS = 4
+PART = 16
 
 
 def ignore_errors(*_):
@@ -30,6 +32,10 @@ def ignore_errors(*_):
 
 def even(value, low, high):
     return max(low, min(high, int(value))) // 2 * 2
+
+
+def fitting(width, height):
+    return even(width, 320, 3840), even(height, 320, 2160)
 
 
 def round_rows(width, height, radius, top=0):
@@ -43,8 +49,8 @@ def round_rows(width, height, radius, top=0):
 class Screen:
     def __init__(self, number, person, name, width, height, phone, emit):
         self.number, self.person, self.name, self.phone, self.emit = number, person, name, phone, emit
-        self.width, self.height = even(width, 320, 3840), even(height, 320, 2160)
-        self.second, self.shaping, self.goal = None, asyncio.Lock(), {}
+        self.parts, self.shaping, self.goal = {0: fitting(width, height)}, asyncio.Lock(), {}
+        self.docking, self.docked = asyncio.Lock(), 1
         self.display = f":{number}"
         self.processes, self.streams, self.audio = [], {}, None
         self.rfb, self.arbiter = RfbInput(), Arbiter(self)
@@ -72,11 +78,13 @@ class Screen:
         return process
 
     async def start(self):
+        docks.forget()
         folder, sock = f"{RUN}/{self.number}", f"{RUN}/{self.number}/vnc"
+        width, height = self.parts[0]
         os.makedirs(folder, mode=0o700, exist_ok=True)
         os.chown(folder, UID, UID)
         server = await self.spawn(
-            "Xtigervnc", self.display, "-geometry", f"{self.width}x{self.height}", "-depth", "24", "-SecurityTypes", "None",
+            "Xtigervnc", self.display, "-geometry", f"{width}x{height}", "-depth", "24", "-SecurityTypes", "None",
             "-rfbport", "-1", "-rfbunixpath", sock, "-AlwaysShared", "-SendCutText=0", "-AcceptCutText=0", "-SetPrimary=0", "-s", "0", "-dpms", log="screen",
         )
         for _ in range(200):
@@ -103,7 +111,7 @@ class Screen:
         self.loop.add_reader(self.watch.fileno(), self._events)
         self.tasks.append(asyncio.create_task(self._work()))
         await self.sound()
-        await self.spawn("dbus-run-session", "--", "/opt/cloudpc/session.sh")
+        await self.spawn("dbus-run-session", "--", "sh", "-c", 'echo "$DBUS_SESSION_BUS_ADDRESS" > "$XDG_RUNTIME_DIR/bus"; exec /opt/cloudpc/session.sh')
         self._read_shape()
 
     async def sound(self):
@@ -113,8 +121,21 @@ class Screen:
         )
         self.has_sound = await process.wait() == 0
 
-    def monitors(self):
-        return [(self.width, self.height), *([self.second] if self.second else [])]
+    @property
+    def width(self):
+        return next(iter(self.parts.values()))[0]
+
+    @property
+    def height(self):
+        return next(iter(self.parts.values()))[1]
+
+    def left(self, part):
+        left = 0
+        for number, (width, _) in self.parts.items():
+            if number == part:
+                return left
+            left += width
+        raise ValueError("this screen was closed")
 
     async def stop(self):
         self.quiet()
@@ -132,7 +153,7 @@ class Screen:
 
     def push(self, message):
         if message["op"] == "resize":
-            self.goal[bool(message.get("second"))] = even(message["width"], 320, 3840), even(message["height"], 320, 2160)
+            self.goal[message["part"]] = fitting(message["width"], message["height"])
         self.inputs.put_nowait(message)
 
     async def _work(self):
@@ -140,19 +161,17 @@ class Screen:
             m = await self.inputs.get()
             try:
                 if m["op"] == "pointer":
-                    wide, high = sum(w for w, _ in self.monitors()), max(h for _, h in self.monitors())
-                    x, y = (max(0, min(limit - 1, int(m[axis]))) for axis, limit in (("x", wide), ("y", high)))
-                    await self.arbiter.pointer(m["who"], x, y, int(m["buttons"]) & 127)
+                    if m["part"] not in self.parts:
+                        continue
+                    x, y = (max(0, min(limit - 1, int(m[axis]))) for axis, limit in zip("xy", self.parts[m["part"]]))
+                    await self.arbiter.pointer(m["who"], self.left(m["part"]) + x, y, int(m["buttons"]) & 127)
                 elif m["op"] == "key":
                     await self.arbiter.key(m["who"], int(m["sym"]) & 0xFFFFFFFF, bool(m["down"]))
                 elif m["op"] == "leave":
                     await self.arbiter.leave(m["who"])
                 elif m["op"] == "resize":
-                    size = self.goal[bool(m.get("second"))]
-                    if not m.get("second"):
-                        await self._resize(size, self.second)
-                    elif self.second:
-                        await self._resize((self.width, self.height), size)
+                    if m["part"] in self.parts:
+                        await self._resize({**self.parts, m["part"]: self.goal[m["part"]]})
             except Exception as problem:
                 print("input failed:", repr(problem), flush=True)
 
@@ -173,71 +192,120 @@ class Screen:
         self.x.create_resource_object("window", window).set_input_focus(X.RevertToParent, X.CurrentTime)
         self.x.sync()
 
-    async def set_second(self, size):
-        await self._resize((self.width, self.height), size and (even(size[0], 320, 3840), even(size[1], 320, 2160)))
+    async def add_part(self, width, height):
+        free = [part for part in range(MOST_PARTS) if part not in self.parts]
+        if not free:
+            raise ValueError(f"nobody can have more than {MOST_PARTS} screens")
+        await self._resize({**self.parts, free[0]: fitting(width, height)})
+        self.tasks.append(asyncio.create_task(self._dock()))
+        return free[0]
 
-    async def _resize(self, first, second):
+    async def remove_part(self, part):
+        if part in self.parts and len(self.parts) > 1:
+            await self._resize({number: size for number, size in self.parts.items() if number != part})
+            self.tasks.append(asyncio.create_task(self._dock()))
+
+    async def _dock(self):
+        async with self.docking:
+            count = len(self.parts)
+            if count != self.docked:
+                self.docked = count
+                await docks.arrange(self, count)
+
+    async def _resize(self, parts):
         async with self.shaping:
-            if [first, *([second] if second else [])] == self.monitors():
+            if parts == self.parts:
                 return
-            active = list(self.streams)
+            active, windows, old = list(self.streams), self._places(), self.parts
             for stream in self.streams.values():
                 stream.pause()
             for key in active:
                 self.streams.pop(key).stop()
-            wanted = self.rfb.resize([first, *([second] if second else [])])
+            wanted = self.rfb.resize(list(parts.values()))
             for _ in range(100):
                 shape = self.x.screen().root.get_geometry()
                 if (shape.width, shape.height) == wanted:
                     break
                 await asyncio.sleep(0.02)
             else:
-                first, second, wanted = (self.width, self.height), self.second, None
-            closed = self.second and not second
-            (self.width, self.height), self.second = first, second
-            for part in (False, True):
-                self._watch([name for p, name in active if p == part], part)
+                parts, wanted = old, None
+            self.parts = parts
+            for part in old:
+                self._watch([name for number, name in active if number == part], part)
             self.announce()
             if not wanted:
                 raise RuntimeError("the screen could not change its size")
-            if closed:
-                self.loop.call_later(0.5, self._bring_back)
+            if windows and len(old) > 1:
+                self.loop.call_later(0.5, self._put_back, windows)
 
-    def _bring_back(self):
+    def _windows(self):
         atom = self.watch.intern_atom
         found = self.root.get_full_property(atom("_NET_CLIENT_LIST"), Xatom.WINDOW)
         for number in found.value if found else ():
             window = self.watch.create_resource_object("window", number)
             kind = window.get_full_property(atom("_NET_WM_WINDOW_TYPE"), Xatom.ATOM)
-            if kind and {atom("_NET_WM_WINDOW_TYPE_DOCK"), atom("_NET_WM_WINDOW_TYPE_DESKTOP")} & set(kind.value):
+            if not kind or not {atom("_NET_WM_WINDOW_TYPE_DOCK"), atom("_NET_WM_WINDOW_TYPE_DESKTOP")} & set(kind.value):
+                yield window
+
+    def _frame(self, window):
+        size, corner = window.get_geometry(), self.root.translate_coords(window, 0, 0)
+        edges = window.get_full_property(self.watch.intern_atom("_NET_FRAME_EXTENTS"), Xatom.CARDINAL)
+        left, right, top, _ = edges.value if edges else (0, 0, 0, 0)
+        return corner.x - left, corner.y - top, size.width + left + right
+
+    def _places(self):
+        places = {}
+        for window in self._windows():
+            try:
+                x, y, width = self._frame(window)
+            except (error.XError, AttributeError):
                 continue
-            size, corner = window.get_geometry(), self.root.translate_coords(window, 0, 0)
-            edges = window.get_full_property(atom("_NET_FRAME_EXTENTS"), Xatom.CARDINAL)
-            left, right, top, _ = edges.value if edges else (0, 0, 0, 0)
-            x = corner.x - left
-            if x + left + size.width + right <= self.width:
+            middle = x + width // 2
+            part = next((p for p in reversed(self.parts) if middle >= self.left(p)), next(iter(self.parts)))
+            places[window.id] = part, x - self.left(part), y
+        return places
+
+    def _put_back(self, places):
+        atom = self.watch.intern_atom
+        full = [atom("_NET_WM_STATE_MAXIMIZED_VERT"), atom("_NET_WM_STATE_MAXIMIZED_HORZ")]
+        for window in self._windows():
+            if window.id not in places:
                 continue
-            place = [1 | 1 << 8 | 1 << 9 | 2 << 12, max(0, self.width - size.width - left - right), max(0, corner.y - top), 0, 0]
-            message = xevent.ClientMessage(window=window, client_type=atom("_NET_MOVERESIZE_WINDOW"), data=(32, place))
-            self.root.send_event(message, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+            part, x, y = places[window.id]
+            part = part if part in self.parts else next(iter(self.parts))
+            now, _, width = self._frame(window)
+            goal = self.left(part) + max(0, min(x, self.parts[part][0] - width))
+            state = window.get_full_property(atom("_NET_WM_STATE"), Xatom.ATOM)
+            filled = bool(state) and full[0] in state.value
+            if now == goal or filled and self.left(part) <= now + width // 2 < self.left(part) + self.parts[part][0]:
+                continue
+            if filled:
+                self._ask(window, "_NET_WM_STATE", [0, *full, 1, 0])
+            self._ask(window, "_NET_MOVERESIZE_WINDOW", [1 | 1 << 8 | 1 << 9 | 2 << 12, goal, max(0, y), 0, 0])
+            if filled:
+                self._ask(window, "_NET_WM_STATE", [1, *full, 1, 0])
         self.watch.flush()
+
+    def _ask(self, window, name, data):
+        message = xevent.ClientMessage(window=window, client_type=self.watch.intern_atom(name), data=(32, data))
+        self.root.send_event(message, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
 
     def announce(self):
         self.emit(wire.pack_json({"op": "size", "screen": self.number, **self.sizes()}))
 
     def sizes(self):
-        return {"width": self.width, "height": self.height, "second": self.second and {"width": self.second[0], "height": self.second[1]}}
+        return {"parts": [{"part": part, "width": width, "height": height} for part, (width, height) in self.parts.items()]}
 
     def quiet(self):
-        self.stream([])
-        self.stream([], second=True)
+        for part in range(MOST_PARTS):
+            self.stream([], part)
+        self.listen(False)
 
-    def _watch(self, codecs, second):
-        if second and not self.second:
+    def _watch(self, codecs, part):
+        if part not in self.parts:
             codecs = []
-        extra = [k for k in self.streams if k[0] == second and k[1] not in codecs]
-        region = (self.width, 0, *(self.second or (0, 0))) if second else (0, 0, self.width, self.height)
-        missing = [name for name in codecs if name in KINDS and (second, name) not in self.streams]
+        extra = [k for k in self.streams if k[0] == part and k[1] not in codecs]
+        missing = [name for name in codecs if name in KINDS and (part, name) not in self.streams]
         if not extra and not missing:
             return
         # A running stream locks the display for each picture, so a new one could wait for it forever.
@@ -247,27 +315,28 @@ class Screen:
             self.streams.pop(key).stop()
         for name in missing:
             kind = KINDS[name]
-            self.streams[second, name] = VideoStream(self.display, name, lambda data, key, kind=kind: self._packet(kind, data, key, second), region)
+            region = (self.left(part), 0, *self.parts[part])
+            self.streams[part, name] = VideoStream(self.display, name, lambda data, key, kind=kind: self._packet(kind, data, key, part), region)
         for stream in reversed(self.streams.values()):
             stream.start()
 
-    def stream(self, codecs, sound=False, second=False):
-        self._watch(codecs, second)
-        if second:
-            return
-        if sound and self.has_sound and not self.audio:
+    def stream(self, codecs, part=0):
+        self._watch(codecs, part)
+
+    def listen(self, on):
+        if on and self.has_sound and not self.audio:
             self.audio = AudioStream(PULSE, f"screen{self.number}.monitor", lambda data, key: self._packet(wire.AUDIO, data, key))
             self.audio.start()
-        elif not sound and self.audio:
+        elif not on and self.audio:
             self.audio.stop()
             self.audio = None
 
-    def _packet(self, kind, data, key, second=False):
-        self.loop.call_soon_threadsafe(self.emit, wire.pack(kind, self.number + SECOND * second, bytes([key]) + data))
+    def _packet(self, kind, data, key, part=0):
+        self.loop.call_soon_threadsafe(self.emit, wire.pack(kind, self.number + PART * part, bytes([key]) + data))
 
-    def keyframe(self, second=False):
-        for (part, _), stream in self.streams.items():
-            if part == second:
+    def keyframe(self, part=0):
+        for (number, _), stream in self.streams.items():
+            if number == part:
                 stream.keyframe()
 
     def _events(self):
@@ -309,14 +378,14 @@ class Screen:
 
     def _round(self, number):
         window = self.watch.create_resource_object("window", number)
-        size = window.get_geometry()
-        if self.rounded.get(number) == (size.width, size.height, self.width):
+        size, widths = window.get_geometry(), {width for width, _ in self.parts.values()}
+        if self.rounded.get(number) == (size.width, size.height, widths):
             return
-        self.rounded[number] = (size.width, size.height, self.width)
+        self.rounded[number] = (size.width, size.height, widths)
         kind = window.get_full_property(self.watch.intern_atom("_NET_WM_WINDOW_TYPE"), Xatom.ATOM)
         dock = bool(kind) and self.watch.intern_atom("_NET_WM_WINDOW_TYPE_DOCK") in kind.value
         gap, radius = (DOCK_GAP, DOCK_RADIUS) if dock else (0, MENU_RADIUS)
-        plain = dock and size.width >= self.width or min(size.width, size.height - 2 * gap) < 2 * radius
+        plain = dock and size.width in widths or min(size.width, size.height - 2 * gap) < 2 * radius
         rows = [(0, 0, size.width, size.height)] if plain else round_rows(size.width, size.height - 2 * gap, radius, gap)
         window.shape_rectangles(outline.SO.Set, outline.SK.Bounding, 0, 0, 0, rows)
         self.watch.flush()
@@ -346,9 +415,7 @@ class Screen:
             kind = window.get_full_property(atom("_NET_WM_WINDOW_TYPE"), Xatom.ATOM)
             if window.get_wm_transient_for() or (kind and atom("_NET_WM_WINDOW_TYPE_NORMAL") not in kind.value):
                 continue
-            states = (32, [1, atom("_NET_WM_STATE_MAXIMIZED_VERT"), atom("_NET_WM_STATE_MAXIMIZED_HORZ"), 1, 0])
-            message = xevent.ClientMessage(window=window, client_type=atom("_NET_WM_STATE"), data=states)
-            self.root.send_event(message, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+            self._ask(window, "_NET_WM_STATE", [1, atom("_NET_WM_STATE_MAXIMIZED_VERT"), atom("_NET_WM_STATE_MAXIMIZED_HORZ"), 1, 0])
         self.windows = current
         self.watch.flush()
 
@@ -375,19 +442,20 @@ class Screen:
         self.clip = text
         await self._xclip("-i", text=text)
 
-    def capture(self):
+    def capture(self, part=0):
         connection = display.Display(self.display)
         try:
             root = connection.screen().root
             size = root.get_geometry()
-            width, height = min(size.width, self.width), min(size.height, self.height)
-            raw = root.get_image(0, 0, width, height, X.ZPixmap, 0xFFFFFFFF).data
+            left = self.left(part)
+            width, height = min(size.width - left, self.parts[part][0]), min(size.height, self.parts[part][1])
+            raw = root.get_image(left, 0, width, height, X.ZPixmap, 0xFFFFFFFF).data
             return Image.frombuffer("RGB", (width, height), raw, "raw", "BGRX", 0, 1)
         finally:
             connection.close()
 
-    def thumbnail(self, width=320):
-        picture = self.capture()
+    def thumbnail(self, part=0, width=320):
+        picture = self.capture(part)
         picture.thumbnail((width, width))
         out = io.BytesIO()
         picture.save(out, "JPEG", quality=70)

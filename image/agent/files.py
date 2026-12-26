@@ -12,8 +12,9 @@ HOME = "/home/pc"
 STATE = "/var/lib/cloudpc"
 SHARED = (HOME, "/usr/local", "/opt", "/srv")
 PRIVATE = re.compile(
-    r"^/opt/cloudpc(/|$)|/applications/mimeinfo\.cache$|^/home/pc/\.(cache|mozilla|dbus|gvfs|ICEauthority|Xauthority|xsession-errors|bash_history|local/share/(Trash|gvfs-metadata|recently-used))|"
-    r"^/home/pc/\.config/(xfce4|pulse|dconf|Thunar|mozilla|Code|google-chrome)(/|$)|/(__pycache__|node_modules/\.cache)(/|$)"
+    r"^/opt/cloudpc(/|$)|/applications/mimeinfo\.cache$|/(__pycache__|node_modules/\.cache)(/|$)|^/home/pc/\.local/share/(?!(applications|fonts|icons)(/|$))|"
+    r"^/home/pc/\.(config|cache|mozilla|vscode|npm|pki|dbus|gvfs|local/state)(/|$)|^/home/pc/\.(ICEauthority|Xauthority|xsession-errors|wget-hsts|lesshst|viminfo|sudo_as_admin_successful|[a-z_]*history)|"
+    r"^/home/pc/\.[^/]+/(.*/)?(logs|[^/]+\.(log|lock|bak|tmp))(/|$)"
 )
 TEXT_LIMIT = 4 * 1024 * 1024
 

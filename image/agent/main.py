@@ -6,6 +6,7 @@ import signal
 import sys
 
 import files
+import twin
 import wire
 from hands import Hands
 from screen import HOME, RUN, UID, Screen
@@ -13,6 +14,7 @@ from screen import HOME, RUN, UID, Screen
 TOKEN = os.environ["CLOUDPC_TOKEN"]
 NAME = os.environ["CLOUDPC_ID"]
 MAX_SCREENS = 8
+VERSION = 5
 NO_QUESTIONS = """<?xml version="1.0" encoding="UTF-8"?>
 <channel name="displays" version="1.0">
   <property name="Notify" type="int" value="0"/>
@@ -36,7 +38,7 @@ class Agent:
             if self.writer:
                 self.writer.close()
             self.writer = writer
-            self.emit(wire.pack_json({"op": "ready", "screens": [s.describe() for s in self.screens.values()]}))
+            self.emit(wire.pack_json({"op": "ready", "version": VERSION, "screens": [s.describe() for s in self.screens.values()]}))
             while True:
                 _, _, message = await wire.read(reader)
                 screen = self.screens.get(message.get("screen"))
@@ -86,22 +88,34 @@ class Agent:
             return await work(files.merged_before, m["branch"])
         if op == "forget":
             return await work(files.forget, m["branch"])
+        if op == "scan":
+            return await work(twin.scan, m["paths"])
+        if op == "since":
+            return await work(twin.since, m["number"])
+        if op == "weigh":
+            return await work(twin.weigh, m["entries"])
+        if op == "absorb":
+            return await work(twin.absorb, m["folder"], m["entries"], m["mine"], m["theirs"])
         if op == "clean":
             return await work(files.clean, m["folder"])
         if not screen:
             raise ValueError("this screen is not open")
         if op == "stream":
-            return screen.stream(m["codecs"], m.get("sound", False), m.get("second", False))
-        if op == "second":
-            return await screen.set_second((m["width"], m["height"]) if m["on"] else None)
+            return screen.stream(m["codecs"], m["part"])
+        if op == "sound":
+            return screen.listen(m["on"])
+        if op == "add":
+            return await screen.add_part(m["width"], m["height"])
+        if op == "remove":
+            return await screen.remove_part(m["part"])
         if op == "keyframe":
-            return screen.keyframe(m.get("second", False))
+            return screen.keyframe(m["part"])
         if op == "shape":
             return screen.shape and screen.emit(wire.pack_json(screen.shape))
         if op == "paste":
             return await screen.paste(m["text"])
         if op == "thumb":
-            return await work(screen.thumbnail, m.get("width", 320))
+            return await work(screen.thumbnail, m.get("part", 0), m.get("width", 320))
         if op in ("act", "run"):
             hands = screen.hands.setdefault(m["who"], Hands(screen, m["who"]))
             return await (hands.act(m["name"], m["input"]) if op == "act" else hands.run(m["command"]))

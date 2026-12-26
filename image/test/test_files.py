@@ -106,9 +106,10 @@ class FilesTest(unittest.TestCase):
         self.assertFalse(os.path.exists(path))
 
     def test_private_places(self):
-        for path in ("/home/pc/.mozilla/x", "/home/pc/.cache/x", "/home/pc/.config/xfce4/panel", "/etc/passwd", "/opt/cloudpc/agent/main.py", "/home/pcx/a"):
+        for path in ("/home/pc/.mozilla/x", "/home/pc/.cache/x", "/home/pc/.config/xfce4/panel", "/home/pc/.config/wordcraft/config.toml", "/home/pc/.config/wordcraft/logs/wordcraft.log", "/home/pc/.local/share/other/state.db",
+                     "/home/pc/.python_history", "/home/pc/.vscode/extensions/extensions.json", "/home/pc/.tool/logs/a", "/etc/passwd", "/opt/cloudpc/agent/main.py", "/home/pcx/a"):
             self.assertFalse(files.shared_path(path), path)
-        for path in ("/home/pc/a", "/home/pc/.bashrc", "/opt/tool/x", "/usr/local/bin/x"):
+        for path in ("/home/pc/a", "/home/pc/.bashrc", "/home/pc/.local/bin/x", "/home/pc/.local/share/fonts/a.ttf", "/home/pc/project/logs/a.log", "/home/pc/project/.config/a", "/opt/tool/x", "/usr/local/bin/x"):
             self.assertTrue(files.shared_path(path), path)
 
     def test_outside_home_is_refused(self):

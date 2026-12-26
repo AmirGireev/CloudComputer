@@ -11,19 +11,21 @@ SCRIPT = textwrap.dedent("""
     time.sleep(2)
     from screen import Screen
     seat = Screen.__new__(Screen)
-    seat.display, seat.width, seat.height, seat.second, seat.streams = ":77", 800, 800, (480, 800), {}
+    seat.display, seat.parts, seat.streams = ":77", {0: (480, 800), 2: (400, 800), 3: (400, 800)}, {}
     seen = []
-    seat._packet = lambda kind, data, key, second=False: seen.append(kind)
+    seat._packet = lambda kind, data, key, part=0: seen.append(kind)
     for _ in range(60):
-        seat._watch(["h264"], False)
-        seat._watch(["h264", "jpeg"], True)
+        seat._watch(["h264"], 0)
+        seat._watch(["h264", "jpeg"], 2)
+        seat._watch(["h264"], 3)
         time.sleep(0.03)
-        seat._watch(["h264", "jpeg"], False)
-        seat._watch(["h264"], True)
+        seat._watch(["h264", "jpeg"], 0)
+        seat._watch(["h264"], 2)
+        seat._watch([], 3)
         time.sleep(0.03)
-    seat.second = None
-    seat._watch(["h264"], True)
-    assert not [key for key in seat.streams if key[0]], "a closed second screen is still recorded"
+    del seat.parts[2]
+    seat._watch(["h264"], 2)
+    assert not [key for key in seat.streams if key[0]], "a closed screen is still recorded"
     seen.clear()
     seat.keyframe()
     time.sleep(1)
