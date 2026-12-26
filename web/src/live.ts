@@ -1,4 +1,4 @@
-// Keeps the live connection to the host and shares its state with the page.
+// Keeps the live connections to the host and shares the state with the page.
 import { useSyncExternalStore } from "react";
 import type { ToClient, ToServer } from "../../shared/protocol.ts";
 
@@ -12,24 +12,23 @@ export interface Toast {
   action?: { label: string; run: () => void };
 }
 
-class Live {
-  state: State | null = null;
+export class Line {
   connected = false;
-  thumbs = new Map<string, string>();
-  toasts: Toast[] = [];
   onPacket: (packet: ArrayBuffer) => void = () => {};
   onOpen: () => void = () => {};
   private socket: WebSocket | null = null;
   private wait = 300;
   private wanted = false;
   private listeners = new Set<Listener>();
-  private watchers = new Set<() => void>();
-  private version = 0;
-  private nextToast = 1;
 
   start() {
     this.wanted = true;
     if (!this.socket) this.open();
+  }
+
+  stop() {
+    this.wanted = false;
+    this.socket?.close();
   }
 
   private open() {
@@ -37,28 +36,31 @@ class Live {
     socket.binaryType = "arraybuffer";
     this.socket = socket;
     socket.onopen = () => {
+      if (!this.wanted) return socket.close();
       this.wait = 300;
       this.connected = true;
-      this.send({ t: "thumbs", on: true });
+      this.opened();
       this.onOpen();
-      this.notify();
     };
     socket.onmessage = (event) => {
       if (typeof event.data !== "string") return this.onPacket(event.data);
       const message: ToClient = JSON.parse(event.data);
-      if (message.t === "state") this.state = message;
-      if (message.t === "thumb") this.thumbs.set(`${message.pc}/${message.screen}`, `data:image/jpeg;base64,${message.jpg}`);
-      if (message.t === "problem") this.toast(message.text, "problem");
+      this.received(message);
       for (const listener of this.listeners) listener(message);
-      if (message.t === "state" || message.t === "thumb") this.notify();
     };
     socket.onclose = (event) => {
       this.socket = null;
       this.connected = false;
-      this.notify();
+      this.closed();
       if (event.code === 4001) return location.assign("/");
       if (this.wanted) setTimeout(() => this.open(), (this.wait = Math.min(this.wait * 1.7, 5000)));
     };
+  }
+
+  protected opened() {}
+  protected closed() {}
+  protected received(message: ToClient) {
+    if (message.t === "problem") live.toast(message.text, "problem");
   }
 
   send(message: ToServer) {
@@ -68,6 +70,32 @@ class Live {
   listen(listener: Listener) {
     this.listeners.add(listener);
     return () => void this.listeners.delete(listener);
+  }
+}
+
+class Live extends Line {
+  state: State | null = null;
+  thumbs = new Map<string, string>();
+  toasts: Toast[] = [];
+  private watchers = new Set<() => void>();
+  private version = 0;
+  private nextToast = 1;
+
+  protected opened() {
+    this.send({ t: "thumbs", on: true });
+    this.notify();
+  }
+
+  protected closed() {
+    this.notify();
+  }
+
+  protected received(message: ToClient) {
+    super.received(message);
+    if (message.t === "state") this.state = message;
+    else if (message.t === "thumb") this.thumbs.set(`${message.pc}/${message.screen}/${message.part}`, `data:image/jpeg;base64,${message.jpg}`);
+    else return;
+    this.notify();
   }
 
   toast(text: string, tone: Toast["tone"] = "info", action?: Toast["action"]) {

@@ -1,21 +1,22 @@
 // Puts the shared screen, the other screens and all actions on one page.
-import { ArrowLeft, Bot, Eye, FolderOpen, GitBranch, GitMerge, Keyboard, LayoutGrid, Maximize, MonitorPlay, MonitorUp, Package, UserPlus, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeft, Bot, FolderOpen, GitBranch, GitMerge, Keyboard, LayoutGrid, Maximize, MonitorPlay, Package, Settings, UserPlus, Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import type { Pc, Person, ScreenInfo } from "../../shared/protocol.ts";
-import { api } from "./api.ts";
 import { AskAi, StopAi } from "./ai.tsx";
 import { live, useLive } from "./live.ts";
 import { Files, Invite, MergeBranch, NewBranch, Programs } from "./panels.tsx";
-import { Panel, Scene, useTask } from "./parts.tsx";
+import { Panel, Scene } from "./parts.tsx";
+import { PcSettings } from "./rules.tsx";
+import { FloatWindow, openWindow, Screens, useFloats, type Pulled } from "./screens.tsx";
 import { isPhone, Stage, type Target } from "./stage.tsx";
 import { useUploads, type Item } from "./uploads.tsx";
 
-type Open = "" | "invite" | "files" | "programs" | "branch" | "merge" | "screens" | "more" | "ai";
+type Open = "" | "invite" | "files" | "programs" | "branch" | "merge" | "screens" | "more" | "ai" | "rules";
 
 export function Workspace({ id, go }: { id: string; go: (path: string) => void }) {
   const { state } = useLive();
   const [target, setTarget] = useState<Target>({ pc: id, screen: null });
-  const [at, setAt] = useState<number | null>(null);
+  const [at, setAt] = useState<{ screen: number; part: number } | null>(null);
+  const { floats, add, change, raise } = useFloats();
   const [open, setOpen] = useState<Open>("");
   const [volume, setVolume] = useState(0);
   const [typing, setTyping] = useState(false);
@@ -56,8 +57,9 @@ export function Workspace({ id, go }: { id: string; go: (path: string) => void }
     setTarget((now) => (now.screen === null ? now : { pc: now.pc, screen: null }));
     setLost(reason);
   }, []);
-  const onAt = useCallback((screen: number) => {
-    setAt(screen);
+  const onAt = useCallback((screen: number, part: number) => {
+    setAt({ screen, part });
+    setTarget((now) => (now.part === part ? now : { ...now, part }));
     setLost("");
   }, []);
   const uploads = useUploads(target.pc);
@@ -66,28 +68,36 @@ export function Workspace({ id, go }: { id: string; go: (path: string) => void }
   if (!state || !me) return <main className="home"><p className="quiet">Connecting to the host</p></main>;
   if (!pc) return <Scene><h1>This PC is gone</h1><p>It was deleted, or you are not invited to it.</p><button type="button" className="main" onClick={() => go("/")}>Back to all PCs</button></Scene>;
 
-  const screen = pc.screens.find((s) => s.screen === at);
+  const screen = pc.screens.find((s) => s.screen === at?.screen);
   const owner = state.people.find((p) => p.id === screen?.person);
-  const locked = !pc.mayStart && (pc.status === "off" || pc.status === "error");
+  const locked = !pc.may.start && (pc.status === "off" || pc.status === "error");
   const own = !screen || screen.person === me.id;
   const family = state.pcs.filter((p) => p.root === pc.root).sort((a, b) => a.createdAt - b.createdAt);
   const parent = family.find((p) => p.id === pc.parent);
   const close = () => setOpen("");
 
-  const addScreen = () => {
-    if (!window.open(`/second/${pc.id}`, `cloudpc-second-${pc.id}`, "popup,width=1280,height=800")) live.toast("Your browser blocked the new window. Allow it in the address bar and try again.", "problem");
+  const several = (screen?.parts.length ?? 0) > 1 ? ` ${screen!.parts.findIndex((p) => p.part === at?.part) + 1}` : "";
+  const toWindow = (pulled: Pulled, place?: { screenX: number; screenY: number }) => {
+    if (!openWindow(pulled, place)) return;
+    for (const float of floats) if (float.pc === pulled.pc && float.screen === pulled.screen && float.part === pulled.part) change(float.key, null);
+    const next = own && screen?.screen === pulled.screen && at?.part === pulled.part && screen.parts.find((p) => p.part !== pulled.part);
+    if (next) visit({ pc: pc.id, screen: null, part: next.part });
   };
-  const other = screen?.second && (!own || phone) ? !target.second : null;
-  const screens = <Screens family={family} people={state.people} me={me} current={{ pc: pc.id, screen: at }} visit={visit} />;
+  const toBig = ({ pc: there, screen: number, part }: Pulled) => {
+    const mine = state.pcs.find((p) => p.id === there)?.screens.find((s) => s.screen === number)?.person === me.id;
+    visit({ pc: there, screen: mine ? null : number, part });
+  };
+  const screens = <Screens family={family} people={state.people} me={me} phone={phone} current={{ pc: pc.id, screen: at?.screen ?? null, part: at?.part ?? null }} visit={visit} onAdd={() => setTarget({ pc: pc.id, screen: null, part: "new", ask: Date.now() })} onPull={add} onWindow={toWindow} />;
+  const mayBring = pc.may.copy || pc.createdBy === me.id;
   const tools = (
     <>
       <Tool icon={<Bot />} text="Ask AI" onClick={() => setOpen("ai")} />
-      <Tool icon={<GitBranch />} text="Try in a copy" onClick={() => setOpen("branch")} />
-      {parent && <Tool icon={<GitMerge />} text="Bring back" onClick={() => setOpen("merge")} />}
+      {pc.may.copy && <Tool icon={<GitBranch />} text="Try in a copy" onClick={() => setOpen("branch")} />}
+      {parent && mayBring && <Tool icon={<GitMerge />} text="Bring back" onClick={() => setOpen("merge")} />}
       <Tool icon={<FolderOpen />} text="Files" onClick={() => setOpen("files")} />
-      <Tool icon={<Package />} text="Add programs" onClick={() => setOpen("programs")} />
-      <Tool icon={<UserPlus />} text="Invite" onClick={() => setOpen("invite")} />
-      {own && !phone && <Tool icon={<MonitorUp />} text="Add screen" pressed={!!screen?.second} onClick={addScreen} />}
+      {pc.may.programs && <Tool icon={<Package />} text="Add programs" onClick={() => setOpen("programs")} />}
+      {pc.may.invite && <Tool icon={<UserPlus />} text="Invite" onClick={() => setOpen("invite")} />}
+      {me.host && <Tool icon={<Settings />} text="Settings" onClick={() => setOpen("rules")} />}
       <Sound volume={volume} onChange={setVolume} />
     </>
   );
@@ -98,13 +108,12 @@ export function Workspace({ id, go }: { id: string; go: (path: string) => void }
         <div className="tab">
           <button type="button" className="icon" aria-label="All PCs" onClick={() => go("/")}><ArrowLeft /></button>
           <strong>{pc.name}</strong>
-          <span>{own ? "Your screen" : `${owner?.name ?? "Someone"}'s screen`}{screen?.watchOnly && !own ? ", watching only" : ""}</span>
+          <span>{own ? "Your screen" : `${owner?.name ?? "Someone"}'s screen`}{several}{screen?.watchOnly && !own ? ", watching only" : ""}</span>
           {pc.note && <span className="note" role="status"><span className="working" />{pc.note}</span>}
           {state.helper?.status === "working" && <StopAi helper={state.helper} />}
           {own && screen && !phone && (
             <label className="switch"><input type="checkbox" checked={screen.watchOnly} onChange={(e) => live.send({ t: "watchOnly", on: e.target.checked })} />Others can only watch</label>
           )}
-          {other !== null && <button type="button" className="small" onClick={() => visit({ pc: pc.id, screen: own && !other ? null : at, second: other })}>{other ? "Show screen 2" : "Show screen 1"}</button>}
           {!own && <button type="button" className="small" onClick={() => visit({ pc: pc.id, screen: null })}>Back to my screen</button>}
         </div>
         {lost ? (
@@ -120,7 +129,7 @@ export function Workspace({ id, go }: { id: string; go: (path: string) => void }
             <Tool icon={<MonitorPlay />} text="Screens" onClick={() => setOpen("screens")} />
             <Tool icon={<Keyboard />} text="Keyboard" pressed={typing} onClick={() => setTyping(!typing)} />
             <Tool icon={<FolderOpen />} text="Files" onClick={() => setOpen("files")} />
-            <Tool icon={parent ? <GitMerge /> : <GitBranch />} text={parent ? "Bring back" : "Copy"} onClick={() => setOpen(parent ? "merge" : "branch")} />
+            {(parent ? mayBring : pc.may.copy) && <Tool icon={parent ? <GitMerge /> : <GitBranch />} text={parent ? "Bring back" : "Copy"} onClick={() => setOpen(parent ? "merge" : "branch")} />}
             <Tool icon={<LayoutGrid />} text="More" onClick={() => setOpen("more")} />
           </>
         ) : (
@@ -132,6 +141,8 @@ export function Workspace({ id, go }: { id: string; go: (path: string) => void }
       </nav>
       {uploads.progress !== null && <div className="sending" role="status"><span>Copying to the PC</span><progress value={uploads.progress} max={1} aria-label="Upload progress" /></div>}
       {uploads.dialog}
+      {!phone && floats.map((float, level) => <FloatWindow key={float.key} float={float} level={level} onChange={change} onRaise={raise} onBig={(f) => (change(float.key, null), toBig(f))} onWindow={toWindow} onFiles={onFiles} />)}
+      {open === "rules" && <PcSettings pc={pc} onClose={close} />}
       {open === "screens" && <Panel title="Screens" onClose={close}>{screens}</Panel>}
       {open === "more" && <Panel title="More" onClose={close}><div className="tool-list">{tools}</div></Panel>}
       {open === "invite" && <Invite pc={pc} onClose={close} />}
@@ -172,49 +183,4 @@ function Sound({ volume, onChange }: { volume: number; onChange: (volume: number
 
 function Tool({ icon, text, onClick, pressed }: { icon: React.ReactNode; text: string; onClick: () => void; pressed?: boolean }) {
   return <button type="button" className="tool" aria-pressed={pressed} onClick={onClick}>{icon}<span>{text}</span></button>;
-}
-
-interface ScreensProps {
-  family: Pc[];
-  people: Person[];
-  me: Person;
-  current: { pc: string; screen: number | null };
-  visit: (target: Target) => void;
-}
-
-function Screens({ family, people, me, current, visit }: ScreensProps) {
-  const { thumbs } = useLive();
-  const { run } = useTask();
-  const card = (pc: Pc, screen: ScreenInfo) => {
-    const owner = people.find((p) => p.id === screen.person);
-    const mine = screen.person === me.id;
-    const here = people.filter((p) => p.at?.pc === pc.id && p.at.screen === screen.screen && p.id !== screen.person);
-    const picture = thumbs.get(`${pc.id}/${screen.screen}`);
-    const active = current.pc === pc.id && current.screen === screen.screen;
-    return (
-      <div key={screen.screen} className="mini" style={{ "--owner": owner?.color ?? "var(--line)" } as CSSProperties} data-active={active}>
-        <button type="button" aria-current={active} aria-label={`${mine ? "Your screen" : `${owner?.name ?? "Someone"}'s screen`} on ${pc.name}`} onClick={() => visit({ pc: pc.id, screen: mine ? null : screen.screen })}>
-          {picture ? <img src={picture} alt="" /> : <i />}
-          <span>{mine ? "You" : owner?.name ?? "Guest"}{screen.watchOnly && <Eye aria-label="Watching only" />}</span>
-        </button>
-        {here.length > 0 && <div className="dots">{here.map((p) => <b key={p.id} style={{ background: p.color }} title={p.name} />)}</div>}
-        {(mine || me.host || screen.person === `ai-${me.id}`) && !active && <button type="button" className="shut" onClick={() => void run("close", () => api("DELETE", `pcs/${pc.id}/screens/${screen.screen}`))}>Close</button>}
-      </div>
-    );
-  };
-  return (
-    <div className="lanes" data-many={family.length > 1}>
-      {family.map((pc) => (
-        <section key={pc.id} className="lane" data-main={!pc.parent} data-here={pc.id === current.pc}>
-          <h3>{pc.name}</h3>
-          <div>
-            {pc.screens.map((s) => card(pc, s))}
-            {!pc.screens.some((s) => s.person === me.id) && (
-              <button type="button" className="enter" disabled={!pc.mayStart && pc.status !== "on" && pc.status !== "starting"} onClick={() => visit({ pc: pc.id, screen: null })}>{pc.status === "on" ? "Work here" : pc.status === "starting" ? "Starting" : pc.mayStart ? "Turn on" : "Off"}</button>
-            )}
-          </div>
-        </section>
-      ))}
-    </div>
-  );
 }

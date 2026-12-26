@@ -1,6 +1,6 @@
 // Turns mouse, touch and keyboard actions on the picture into input for the shared PC.
 import Keyboard from "novnc-input/keyboard.js";
-import { live } from "./live.ts";
+import type { Line } from "./live.ts";
 
 export const KEYS = {
   BackSpace: 0xff08, Tab: 0xff09, Return: 0xff0d, Escape: 0xff1b, Left: 0xff51, Up: 0xff52, Right: 0xff53, Down: 0xff54,
@@ -8,9 +8,9 @@ export const KEYS = {
 };
 const LEFT = 1, MIDDLE = 2, RIGHT = 4, UP = 8, DOWN = 16, WHEEL_LEFT = 32, WHEEL_RIGHT = 64;
 
-export const press = (sym: number) => {
-  live.send({ t: "key", sym, down: true });
-  live.send({ t: "key", sym, down: false });
+export const press = (line: Line, sym: number) => {
+  line.send({ t: "key", sym, down: true });
+  line.send({ t: "key", sym, down: false });
 };
 
 export const symOf = (char: string) => {
@@ -36,10 +36,10 @@ interface Options {
 interface Point {
   x: number;
   y: number;
-  second?: boolean;
+  part?: number;
 }
 
-export function attachInput(stage: HTMLElement, canvas: HTMLCanvasElement, options: Options) {
+export function attachInput(line: Line, stage: HTMLElement, canvas: HTMLCanvasElement, options: Options) {
   let buttons = 0;
   let queued: Point | null = null;
   let last: Point = { x: 0, y: 0 };
@@ -59,7 +59,7 @@ export function attachInput(stage: HTMLElement, canvas: HTMLCanvasElement, optio
   const send = (at: Point, mask: number) => {
     queued = null;
     last = at;
-    live.send({ t: "pointer", ...at, buttons: mask });
+    line.send({ t: "pointer", ...at, buttons: mask });
   };
   const flush = () => queued && send(queued, buttons);
   const wheel = (mask: number) => {
@@ -193,7 +193,7 @@ export function attachInput(stage: HTMLElement, canvas: HTMLCanvasElement, optio
     if (!dead) return;
     dead = false;
     e.preventDefault();
-    if (e.key.length === 1) press(symOf(e.key));
+    if (e.key.length === 1) press(line, symOf(e.key));
   });
   let pasting = false;
   let control = false;
@@ -222,11 +222,11 @@ export function attachInput(stage: HTMLElement, canvas: HTMLCanvasElement, optio
         document.removeEventListener("paste", finish);
         const text = event?.clipboardData?.getData("text/plain");
         event?.preventDefault();
-        if (text) live.send({ t: "paste", text });
+        if (text) line.send({ t: "paste", text });
         setTimeout(() => {
-          live.send({ t: "key", sym: KEYS.Control, down: true });
-          press(shift ? 0x56 : 0x76);
-          if (!control) live.send({ t: "key", sym: KEYS.Control, down: false });
+          line.send({ t: "key", sym: KEYS.Control, down: true });
+          press(line, shift ? 0x56 : 0x76);
+          if (!control) line.send({ t: "key", sym: KEYS.Control, down: false });
           pasting = false;
         }, text ? 140 : 0);
       };
@@ -235,7 +235,7 @@ export function attachInput(stage: HTMLElement, canvas: HTMLCanvasElement, optio
     }
   }, { capture: true });
   const keyboard = new Keyboard(stage);
-  keyboard.onkeyevent = (sym, _code, down) => sym && live.send({ t: "key", sym, down });
+  keyboard.onkeyevent = (sym, _code, down) => sym && line.send({ t: "key", sym, down });
   keyboard.grab();
   on(stage, "blur", () => window.dispatchEvent(new Event("cloudpc-keys-up")));
   const allUp = () => {

@@ -1,4 +1,4 @@
-// Lets a mouse drag cross from one Cloud-PC window to the one on the second monitor.
+// Lets a mouse drag cross from one own screen to another one that is shown in its own window.
 interface Spot {
   left: number;
   top: number;
@@ -6,52 +6,55 @@ interface Spot {
   bottom: number;
   width: number;
   height: number;
+  float: boolean;
 }
 
-type Message = { from: boolean; spot: Spot | null } | { from: boolean; ask: true };
+type Message = { from: number; spot: Spot | null } | { from: number; ask: true };
 
-export function pairWindows(pc: string, second: boolean, canvas: HTMLCanvasElement, size: () => { width: number; height: number }) {
-  const channel = new BroadcastChannel(`cloudpc-${pc}`);
-  let other: Spot | null = null, told = "";
+const holds = (spot: { left: number; top: number; right: number; bottom: number }, x: number, y: number) => x >= spot.left && x < spot.right && y >= spot.top && y < spot.bottom;
+
+export function pairWindows(pc: string, part: number, float: boolean, canvas: HTMLCanvasElement, size: () => { width: number; height: number }) {
+  const channel = new BroadcastChannel(`cloudpc-${pc}`), others = new Map<number, Spot>();
+  let told = "";
   let shift: { x: number; y: number } | null = null;
 
   const own = (): Spot => {
     const box = canvas.getBoundingClientRect(), side = (outerWidth - innerWidth) / 2;
     const { x, y } = shift ?? { x: side, y: outerHeight - innerHeight - side };
     const left = screenX + x + box.left, top = screenY + y + box.top;
-    return { left, top, right: left + box.width, bottom: top + box.height, ...size() };
+    return { left, top, right: left + box.width, bottom: top + box.height, ...size(), float };
   };
   const tell = () => {
     const spot = own(), text = JSON.stringify(spot);
     if (text === told) return;
     told = text;
-    channel.postMessage({ from: second, spot } satisfies Message);
+    channel.postMessage({ from: part, spot } satisfies Message);
   };
   channel.onmessage = ({ data }: MessageEvent<Message>) => {
-    if (data.from === second) return;
-    if ("spot" in data) return void (other = data.spot);
+    if (data.from === part) return;
+    if ("spot" in data) return void (data.spot ? others.set(data.from, data.spot) : others.delete(data.from));
     told = "";
     tell();
   };
-  channel.postMessage({ from: second, ask: true } satisfies Message);
+  channel.postMessage({ from: part, ask: true } satisfies Message);
   const timer = setInterval(tell, 400);
   tell();
 
   return {
     cross(e: MouseEvent) {
       shift = { x: e.screenX - e.clientX - screenX, y: e.screenY - e.clientY - screenY };
-      const box = canvas.getBoundingClientRect();
-      const inside = e.clientX >= box.left && e.clientX < box.right && e.clientY >= box.top && e.clientY < box.bottom;
-      if (inside || !other || e.screenX < other.left || e.screenX >= other.right || e.screenY < other.top || e.screenY >= other.bottom) return null;
+      const inside = holds(canvas.getBoundingClientRect(), e.clientX, e.clientY);
+      const [there, spot] = [...others].find(([, other]) => holds(other, e.screenX, e.screenY) && (other.float || !inside)) ?? [];
+      if (there === undefined || !spot || (inside && float)) return null;
       return {
-        second: !second,
-        x: Math.round(((e.screenX - other.left) / (other.right - other.left)) * (other.width - 1)),
-        y: Math.round(((e.screenY - other.top) / (other.bottom - other.top)) * (other.height - 1)),
+        part: there,
+        x: Math.round(((e.screenX - spot.left) / (spot.right - spot.left)) * (spot.width - 1)),
+        y: Math.round(((e.screenY - spot.top) / (spot.bottom - spot.top)) * (spot.height - 1)),
       };
     },
     close() {
       clearInterval(timer);
-      channel.postMessage({ from: second, spot: null } satisfies Message);
+      channel.postMessage({ from: part, spot: null } satisfies Message);
       channel.close();
     },
   };

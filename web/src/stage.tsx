@@ -3,28 +3,34 @@ import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ToClient } from "../../shared/protocol.ts";
 import { attachInput, KEYS, press, symOf, type View } from "./input.ts";
-import { live, useLive } from "./live.ts";
+import { live, useLive, type Line } from "./live.ts";
 import { bestCodec, Player } from "./player.ts";
 import { dropped, type Item } from "./uploads.tsx";
 import { pairWindows } from "./windows.ts";
 
-export type Target = { pc: string; screen: number | null; second?: boolean };
+export type Target = { pc: string; screen: number | null; part?: number | "new"; ask?: number };
 export const isPhone = () => matchMedia("(max-width: 760px), (max-height: 480px) and (pointer: coarse)").matches;
 
 interface Props {
+  line?: Line;
+  float?: boolean;
   target: Target;
   volume: number;
   typing: boolean;
   onTyping: (on: boolean) => void;
-  onAt: (screen: number) => void;
+  onAt: (screen: number, part: number) => void;
   onLost: (reason: string) => void;
   onFiles: (items: Item[]) => void;
 }
 
+const nameOf = ({ pc, screen, part }: Target) => `${pc}/${screen}/${part}`;
 const HOME: View = { zoom: 1, x: 0, y: 0 };
 
-export function Stage({ target, volume, typing, onTyping, onAt, onLost, onFiles }: Props) {
-  const { state, connected } = useLive();
+export function Stage({ line = live, float = false, target, volume, typing, onTyping, onAt, onLost, onFiles }: Props) {
+  const { state } = useLive();
+  const [connected, setConnected] = useState(line.connected);
+  const [part, setPart] = useState(0);
+  const asked = useRef(""), settled = useRef("");
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const player = useRef<Player>(null);
@@ -41,6 +47,8 @@ export function Stage({ target, volume, typing, onTyping, onAt, onLost, onFiles 
   const current = useRef(target);
   current.current = target;
 
+  const mine = target.screen === null || state?.pcs.find((p) => p.id === target.pc)?.screens.find((s) => s.screen === target.screen)?.person === state?.me;
+
   const setView = useCallback((next: View) => {
     viewRef.current = next;
     setViewState(next);
@@ -54,46 +62,58 @@ export function Stage({ target, volume, typing, onTyping, onAt, onLost, onFiles 
 
   const connect = useCallback(async () => {
     const codec = await bestCodec();
-    const { pc, screen, second } = current.current;
+    const { pc, screen, part } = current.current;
+    settled.current = "";
     setReady(false);
     setView(HOME);
     setPointers([]);
     player.current?.reset();
-    live.send({ t: "codec", codec });
-    if (screen === null) live.send({ t: "enter", pc, ...wantedSize(), phone, second });
-    else live.send({ t: "view", pc, screen, second });
-  }, [phone, setView, wantedSize]);
+    line.send({ t: "codec", codec });
+    if (screen === null) {
+      const size = wantedSize();
+      asked.current = JSON.stringify(size);
+      line.send({ t: "enter", pc, ...size, phone, part });
+    } else line.send({ t: "view", pc, screen, side: float, part: part === "new" ? undefined : part });
+  }, [line, float, phone, setView, wantedSize]);
 
   useEffect(() => {
-    const p = new Player(canvas.current!, () => setReady(true), (giveUp) => live.send(giveUp ? { t: "codec", codec: "jpeg" } : { t: "keyframe" }));
+    const p = new Player(canvas.current!, () => setReady(true), (giveUp) => line.send(giveUp ? { t: "codec", codec: "jpeg" } : { t: "keyframe" }));
     player.current = p;
-    live.onPacket = (packet) => p.push(packet);
+    line.onPacket = (packet) => p.push(packet);
     return () => {
-      live.onPacket = () => {};
-      live.send({ t: "away" });
+      line.onPacket = () => {};
+      line.send({ t: "away" });
       p.close();
     };
-  }, []);
+  }, [line]);
 
   useEffect(() => {
-    live.onOpen = () => void connect();
-    if (live.connected) void connect();
+    const check = () => setConnected(line.connected);
+    line.onOpen = () => (check(), void connect());
+    if (line.connected && settled.current !== nameOf(target)) line.onOpen();
+    const timer = setInterval(check, 500);
     return () => {
-      live.onOpen = () => {};
+      clearInterval(timer);
+      line.onOpen = () => {};
     };
-  }, [target.pc, target.screen, target.second, connect]);
+  }, [line, target.pc, target.screen, target.part, target.ask, connect]);
 
-  useEffect(() => live.listen((m) => {
+  useEffect(() => line.listen((m) => {
     if (m.t === "at" || m.t === "size") {
       size.current = { width: m.width, height: m.height };
       setShown(size.current);
-      if (m.t === "at") onAt(m.screen);
+      if (m.t === "at") {
+        settled.current = nameOf({ ...current.current, part: m.part });
+        setPart(m.part);
+        onAt(m.screen, m.part);
+      }
     } else if (m.t === "shape") {
       setCursor(m.png ? `url(data:image/png;base64,${m.png}) ${m.x} ${m.y}, default` : "none");
     } else if (m.t === "cursors") setPointers(m.list);
     else if (m.t === "lost") onLost(m.reason);
     else if (m.t === "clip") void copyHere(m.text);
-  }), [onAt, onLost]);
+    else if (m.t === "problem") line.send({ t: "keyframe" });
+  }), [line, onAt, onLost]);
 
   useLayoutEffect(() => {
     let timer = 0;
@@ -103,7 +123,10 @@ export function Stage({ target, volume, typing, onTyping, onAt, onLost, onFiles 
       setFit({ width: size.current.width * scale, height: size.current.height * scale });
       clearTimeout(timer);
       timer = window.setTimeout(() => {
-        if (current.current.screen === null) live.send({ t: "size", ...wantedSize() });
+        const size = wantedSize(), text = JSON.stringify(size);
+        if (current.current.screen !== null || !box.width || text === asked.current) return;
+        asked.current = text;
+        line.send({ t: "size", ...size });
       }, 250);
     };
     measure();
@@ -113,11 +136,11 @@ export function Stage({ target, volume, typing, onTyping, onAt, onLost, onFiles 
       observer.disconnect();
       clearTimeout(timer);
     };
-  }, [shown, phone, wantedSize]);
+  }, [line, shown, phone, wantedSize]);
 
   useEffect(() => {
-    const pair = target.screen === null && !phone ? pairWindows(target.pc, target.second === true, canvas.current!, () => size.current) : null;
-    const detach = attachInput(stage.current!, canvas.current!, {
+    const pair = mine && !phone ? pairWindows(target.pc, part, float, canvas.current!, () => size.current) : null;
+    const detach = attachInput(line, stage.current!, canvas.current!, {
       size: () => size.current,
       view: () => viewRef.current,
       setView,
@@ -128,11 +151,11 @@ export function Stage({ target, volume, typing, onTyping, onAt, onLost, onFiles 
       detach();
       pair?.close();
     };
-  }, [setView, phone, target.pc, target.screen, target.second]);
+  }, [line, float, setView, phone, target.pc, mine, part]);
 
   const loud = volume > 0;
   useEffect(() => player.current?.setVolume(volume), [volume]);
-  useEffect(() => live.send({ t: "sound", on: loud }), [loud, target.pc, target.screen, target.second]);
+  useEffect(() => line.send({ t: "sound", on: loud }), [line, loud, target.pc, target.screen, target.part]);
 
   const pc = state?.pcs.find((p) => p.id === target.pc);
   const people = state?.people ?? [];
@@ -172,7 +195,7 @@ export function Stage({ target, volume, typing, onTyping, onAt, onLost, onFiles 
       {waiting && <div className="veil" role="status"><span className="working" />{waiting}</div>}
       {dropping && <div className="veil">Drop files or folders to put them on the PC's desktop</div>}
     </div>
-    {typing && <PhoneKeys onClose={() => onTyping(false)} />}
+    {typing && <PhoneKeys line={line} onClose={() => onTyping(false)} />}
   </>);
 }
 
@@ -187,7 +210,7 @@ async function copyHere(text: string) {
 const EXTRA: [string, number][] = [["Esc", KEYS.Escape], ["Tab", KEYS.Tab], ["←", KEYS.Left], ["↑", KEYS.Up], ["↓", KEYS.Down], ["→", KEYS.Right]];
 const NAMES: Record<string, string> = { "←": "Left", "↑": "Up", "↓": "Down", "→": "Right" };
 
-function PhoneKeys({ onClose }: { onClose: () => void }) {
+function PhoneKeys({ line, onClose }: { line: Line; onClose: () => void }) {
   const area = useRef<HTMLTextAreaElement>(null);
   const [held, setHeld] = useState<number[]>([]);
   const heldRef = useRef(held);
@@ -195,11 +218,11 @@ function PhoneKeys({ onClose }: { onClose: () => void }) {
   const guard = "        ";
 
   const letGo = () => {
-    for (const sym of heldRef.current) live.send({ t: "key", sym, down: false });
+    for (const sym of heldRef.current) line.send({ t: "key", sym, down: false });
     setHeld([]);
   };
   const type = (sym: number) => {
-    press(sym);
+    press(line, sym);
     if (heldRef.current.length) letGo();
   };
   useEffect(() => {
@@ -223,7 +246,7 @@ function PhoneKeys({ onClose }: { onClose: () => void }) {
   };
   const hold = (sym: number) => {
     const down = !heldRef.current.includes(sym);
-    live.send({ t: "key", sym, down });
+    line.send({ t: "key", sym, down });
     setHeld((list) => (down ? [...list, sym] : list.filter((s) => s !== sym)));
   };
   const keep = (e: React.PointerEvent) => e.preventDefault();
