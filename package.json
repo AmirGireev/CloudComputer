@@ -55,7 +55,7 @@
     "files": [
       "app/build/**",
       "app/preload.cjs",
-      "!node_modules/koffi/{src,vendor,doc}/**",
+      "!node_modules/koffi/{vendor,doc}/**",
       "package.json",
       "!**/prebuilds/*/**",
       "**/prebuilds/win32-x64/**",
