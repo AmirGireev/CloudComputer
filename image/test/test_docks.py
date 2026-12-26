@@ -47,6 +47,21 @@ class DocksTest(unittest.TestCase):
         self.assertEqual((looks.dock_values()["mode"], looks.dock_values()["size"]), (("uint", "1"), ("uint", "76")))
         self.assertEqual([looks.values_of(path)["iconSize"] for path in self.docks], ["46", "46"])
 
+    def test_a_dragged_order_reaches_the_other_screens(self):
+        looks.write(self.docks[1], looks.with_values(looks.read(self.docks[1]), {"pinned": "thunar;google-chrome;"}))
+        docks.follow("13")
+        self.assertEqual(self.pins(), ["thunar;google-chrome;"] * 2)
+        os.remove(looks.CHOSEN)
+        docks.follow("3")
+        docks.follow("99")
+        self.assertFalse(os.path.exists(looks.CHOSEN))
+        self.assertEqual(self.pins(), ["thunar;google-chrome;"] * 2)
+
+    def test_the_usual_order_keeps_what_was_added_or_removed(self):
+        text = looks.in_order("[user]\npinned=thunar;own;com.microsoft.VSCode;google-chrome;other;\niconSize=36\n")
+        self.assertEqual(text, "[user]\npinned=google-chrome;com.microsoft.VSCode;thunar;own;other;\niconSize=36\n")
+        self.assertEqual(looks.in_order("pinned=\nx=1\n"), "pinned=\nx=1\n")
+
     def test_the_new_pin_is_added_only_once(self):
         text = looks.with_pin("pinned=a;b;\n", "xfce4-screenshooter")
         self.assertEqual(text, "pinned=a;b;xfce4-screenshooter;\n")

@@ -86,6 +86,18 @@ def pin(name):
     looks.write(looks.CHOSEN, looks.read(looks.CHOSEN))
 
 
+def follow(number):
+    """Takes over what was removed or dragged on the dock of one screen to the docks of the others."""
+    pins, changed = looks.values_of(f"{CONFIG}/panel/docklike-{int(number)}.rc").get("pinned"), False
+    for path in glob.glob(f"{CONFIG}/panel/docklike-*.rc"):
+        text = looks.read(path)
+        if pins is not None and looks.values_of(path).get("pinned") != pins:
+            looks.write(path, looks.with_values(text, {"pinned": pins}))
+            changed = True
+    if changed:
+        looks.write(looks.CHOSEN, looks.read(looks.CHOSEN))
+
+
 def choose(name, value):
     chosen = {**looks.chosen(), name: value}
     if value not in {"side": looks.SIDES, "size": looks.SIZES}.get(name, ()):
@@ -103,4 +115,4 @@ def choose(name, value):
 
 
 if __name__ == "__main__":
-    {"pin": pin, "set": choose}[sys.argv[1]](*sys.argv[2:])
+    {"pin": pin, "set": choose, "follow": follow}[sys.argv[1]](*sys.argv[2:])

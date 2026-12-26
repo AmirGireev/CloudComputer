@@ -1,4 +1,4 @@
-// Tidies the menus of the desktop, the search and the clock, puts the desktop icons in order and lets the dock follow what is pinned.
+// Tidies the menus of the desktop, the search, the dock and the clock, puts the desktop icons in order and lets the dock follow what is pinned.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <gio/gdesktopappinfo.h>
@@ -19,7 +19,9 @@ typedef struct { const char *name; int row, col; } Place;
 static const Place PLACES[] = {
     {"Trash", 0, 0}, {"Google Chrome", 1, 0}, {"Visual Studio Code", 2, 0}, {"DeckCraft", 0, 1}, {"GridCraft", 1, 1}, {"WordCraft", 2, 1}, {"Home", 0, -1},
 };
-static gboolean dropping = FALSE, settling = FALSE, waiting = FALSE;
+static gboolean dropping = FALSE, settling = FALSE, waiting = FALSE, telling = FALSE;
+static enum { OTHER, PANEL, SEARCH, DOCK } program = OTHER;
+static char *dock_number = NULL;
 
 static char *own_file(const char *name) { return g_build_filename(g_get_home_dir(), ".config", name, NULL); }
 
@@ -261,19 +263,47 @@ static gboolean is_part(GtkMenu *menu) {
     return found == 2;
 }
 
+static void pin_changed(GtkWidget *item, gpointer pin) {
+    (void)item;
+    gtk_menu_item_activate(GTK_MENU_ITEM(pin));
+}
+
+static void tidy_dock(GtkMenuShell *menu) {
+    GList *items = gtk_container_get_children(GTK_CONTAINER(menu));
+    GtkWidget *pin = NULL, *gone = item_named(items, "Remove");
+    for (GList *item = items; item && !pin; item = item->next) if (GTK_IS_CHECK_MENU_ITEM(item->data)) pin = item->data;
+    for (GList *item = items; item; item = item->next) if (item->data != gone) gtk_widget_hide(item->data);
+    rename_item(gone, pin_text(TRUE));
+    if (pin) {
+        GtkWidget *plain = gtk_menu_item_new_with_label(pin_text(gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(pin))));
+        g_signal_connect(plain, "activate", G_CALLBACK(pin_changed), pin);
+        gtk_widget_show(plain);
+        gtk_menu_shell_prepend(menu, plain);
+    }
+    g_list_free(items);
+}
+
+// Only the icons and the clock have a menu. The search and the empty places of the dock would offer to take the dock apart.
+static gboolean tidy(GtkMenu *menu) {
+    gboolean part = is_part(menu);
+    if (part && (program == SEARCH || program == DOCK)) return FALSE;
+    if (!part && program == PANEL) return FALSE;
+    if (part) tidy_part(GTK_MENU_SHELL(menu));
+    else if (program == DOCK) tidy_dock(GTK_MENU_SHELL(menu));
+    else tidy_search(GTK_MENU_SHELL(menu));
+    return TRUE;
+}
+
 void gtk_menu_popup_at_pointer(GtkMenu *menu, const GdkEvent *event) {
     static void (*real)(GtkMenu *, const GdkEvent *);
     if (!real) real = dlsym(RTLD_NEXT, "gtk_menu_popup_at_pointer");
-    if (is_part(menu)) tidy_part(GTK_MENU_SHELL(menu));
-    else tidy_search(GTK_MENU_SHELL(menu));
-    real(menu, event);
+    if (tidy(menu)) real(menu, event);
 }
 
 void gtk_menu_popup_at_widget(GtkMenu *menu, GtkWidget *widget, GdkGravity one, GdkGravity two, const GdkEvent *event) {
     static void (*real)(GtkMenu *, GtkWidget *, GdkGravity, GdkGravity, const GdkEvent *);
     if (!real) real = dlsym(RTLD_NEXT, "gtk_menu_popup_at_widget");
-    if (is_part(menu)) tidy_part(GTK_MENU_SHELL(menu));
-    real(menu, widget, one, two, event);
+    if (tidy(menu)) real(menu, widget, one, two, event);
 }
 
 gboolean xfce_gtk_menu_popup_until_mapped(GtkMenu *menu, GtkWidget *shell, GtkWidget *item, GtkMenuPositionFunc place, gpointer data, guint button, guint32 time) {
@@ -463,14 +493,87 @@ gulong g_signal_connect_data(gpointer from, const gchar *signal, GCallback handl
     return number;
 }
 
+static void *docklike(void) { return dlopen("/usr/lib/x86_64-linux-gnu/xfce4/panel/plugins/libdocklike.so", RTLD_LAZY | RTLD_NOLOAD); }
+
+// While an icon is dragged it changes places with the ones it passes. The new order is saved when it is let go.
+static void drag_to(GtkWidget *button, GtkWidget *box, double x, double y) {
+    gboolean upright = gtk_orientable_get_orientation(GTK_ORIENTABLE(box)) == GTK_ORIENTATION_VERTICAL;
+    GList *buttons = gtk_container_get_children(GTK_CONTAINER(box)), *shown = NULL;
+    int first = G_MAXINT, last = 0, left = 0, top = 0;
+    for (GList *one = buttons; one; one = one->next) {
+        GtkAllocation place;
+        if (!gtk_widget_get_visible(one->data)) continue;
+        shown = g_list_append(shown, one->data);
+        gtk_widget_get_allocation(one->data, &place);
+        int start = upright ? place.y : place.x;
+        first = MIN(first, start);
+        last = MAX(last, start + (upright ? place.height : place.width));
+    }
+    gdk_window_get_origin(gtk_widget_get_window(box), &left, &top);
+    int count = g_list_length(shown), to = last > first ? (int)(((upright ? y - top : x - left) - first) * count / (last - first)) : 0;
+    gpointer there = g_list_nth_data(shown, CLAMP(to, 0, count - 1));
+    if (there && there != button) gtk_box_reorder_child(GTK_BOX(box), button, g_list_index(buttons, there));
+    g_list_free(shown);
+    g_list_free(buttons);
+}
+
+static gboolean dock_event(GtkWidget *button, GdkEvent *event, gpointer box) {
+    static GtkWidget *held = NULL;
+    static gboolean dragged = FALSE;
+    static double x, y;
+    if (event->type == GDK_BUTTON_PRESS) {
+        held = event->button.button == GDK_BUTTON_PRIMARY ? button : NULL;
+        dragged = FALSE;
+        x = event->button.x_root, y = event->button.y_root;
+    } else if (event->type == GDK_MOTION_NOTIFY && held == button && event->motion.state & GDK_BUTTON1_MASK) {
+        if (!dragged && !gtk_drag_check_threshold(button, x, y, event->motion.x_root, event->motion.y_root)) return FALSE;
+        if (!dragged) gtk_widget_set_opacity(button, 0.6);
+        dragged = TRUE;
+        drag_to(button, box, event->motion.x_root, event->motion.y_root);
+        return TRUE;
+    } else if (event->type == GDK_BUTTON_RELEASE && held == button) {
+        held = NULL;
+        if (!dragged) return FALSE;
+        gtk_widget_set_opacity(button, 1);
+        void (*save)(void) = dlsym(docklike(), "_ZN4Dock10savePinnedEv");
+        if (save) save();
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void let_drag(GtkWidget *button, gpointer box) {
+    gtk_widget_add_events(button, GDK_BUTTON1_MOTION_MASK);
+    g_signal_connect(button, "event", G_CALLBACK(dock_event), box);
+}
+
+static void dock_added(GtkWidget *box, GtkWidget *button, gpointer nothing) {
+    (void)nothing;
+    let_drag(button, box);
+}
+
 static gboolean draw_dock(gpointer nothing) {
     (void)nothing;
-    void *dock = dlopen("/usr/lib/x86_64-linux-gnu/xfce4/panel/plugins/libdocklike.so", RTLD_LAZY | RTLD_NOLOAD);
+    void *dock = docklike();
     void (*load)(void) = dock ? dlsym(dock, "_ZN8Settings4initEv") : NULL, (*draw)(void) = dock ? dlsym(dock, "_ZN4Dock10drawGroupsEv") : NULL;
     void (*size)(int) = dock ? dlsym(dock, "_ZN4Dock13onPanelResizeEi") : NULL;
     waiting = FALSE;
     if (load && size && draw) load(), size(-1), draw();
     return G_SOURCE_REMOVE;
+}
+
+static gboolean tell_others(gpointer nothing) {
+    (void)nothing;
+    telling = FALSE;
+    run_docks("follow", dock_number, NULL);
+    return G_SOURCE_REMOVE;
+}
+
+static void pins_changed(GFileMonitor *monitor, GFile *file, GFile *other, GFileMonitorEvent event, gpointer nothing) {
+    (void)monitor, (void)file, (void)other, (void)nothing;
+    if (telling || event == G_FILE_MONITOR_EVENT_DELETED) return;
+    telling = TRUE;
+    g_timeout_add(200, tell_others, NULL);
 }
 
 static void dock_changed(GFileMonitor *monitor, GFile *file, GFile *other, GFileMonitorEvent event, gpointer nothing) {
@@ -480,22 +583,45 @@ static void dock_changed(GFileMonitor *monitor, GFile *file, GFile *other, GFile
     g_timeout_add(120, draw_dock, NULL);
 }
 
-static gboolean watch_dock(gpointer nothing) {
-    (void)nothing;
-    char *path = own_file("cloudpc/dock");
+static void watch(const char *name, GCallback changed) {
+    char *path = own_file(name);
     GFile *file = g_file_new_for_path(path);
     GFileMonitor *monitor = g_file_monitor_file(file, G_FILE_MONITOR_NONE, NULL, NULL);
-    if (monitor) g_signal_connect(monitor, "changed", G_CALLBACK(dock_changed), NULL);
+    if (monitor) g_signal_connect(monitor, "changed", changed, NULL);
     g_object_unref(file);
     g_free(path);
+}
+
+static gboolean follow_dock(gpointer nothing) {
+    (void)nothing;
+    char *pins = g_strdup_printf("xfce4/panel/docklike-%s.rc", dock_number);
+    watch("cloudpc/dock", G_CALLBACK(dock_changed));
+    watch(pins, G_CALLBACK(pins_changed));
+    g_free(pins);
+    GtkWidget **box = docklike() ? dlsym(docklike(), "_ZN4Dock4mBoxE") : NULL;
+    if (box && *box) {
+        gtk_container_foreach(GTK_CONTAINER(*box), let_drag, *box);
+        g_signal_connect(*box, "add", G_CALLBACK(dock_added), NULL);
+    }
     return G_SOURCE_REMOVE;
 }
 
+// The panel starts each of its parts as a program of its own: wrapper-2.0 <library> <number> and more.
 __attribute__((constructor)) static void begin(void) {
     char *command = NULL;
     gsize length = 0;
-    if (strcmp(program_invocation_short_name, "xfce4-panel")) unsetenv("LD_PRELOAD");
+    if (!strcmp(program_invocation_short_name, "xfce4-panel")) {
+        program = PANEL;
+        return;
+    }
+    unsetenv("LD_PRELOAD");
     if (strcmp(program_invocation_short_name, "wrapper-2.0") || !g_file_get_contents("/proc/self/cmdline", &command, &length, NULL)) return;
-    if (memmem(command, length, "libdocklike.so", strlen("libdocklike.so"))) g_timeout_add(1000, watch_dock, NULL);
+    const char *library = command + strlen(command) + 1;
+    if (library < command + length && g_str_has_suffix(library, "/libwhiskermenu.so")) program = SEARCH;
+    else if (library < command + length && g_str_has_suffix(library, "/libdocklike.so")) {
+        program = DOCK;
+        dock_number = g_strdup(library + strlen(library) + 1);
+        g_timeout_add(1000, follow_dock, NULL);
+    }
     g_free(command);
 }

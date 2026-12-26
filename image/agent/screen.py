@@ -210,7 +210,7 @@ class Screen:
     async def pointer(self, x, y, buttons):
         if not buttons:
             self.carrying = False
-        self.rfb.pointer(x, y, self.bars.allowed(x, y, buttons))
+        self.rfb.pointer(x, y, buttons)
 
     async def key(self, sym, down):
         self.rfb.key(sym, down)

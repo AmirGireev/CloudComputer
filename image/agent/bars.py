@@ -1,4 +1,4 @@
-# Cuts the dock, the clock and the search into shape, folds them away and keeps right clicks off the dock.
+# Cuts the dock, the clock and the search into shape and folds them away.
 from PIL import Image, ImageDraw
 from Xlib import X, Xatom, error
 from Xlib.ext import shape as outline
@@ -61,7 +61,7 @@ class Bars:
     def __init__(self, screen):
         self.screen, self.x, self.root = screen, screen.watch, screen.root
         self.hand = looks.hand(screen.display)
-        self.known, self.docks, self.tabs, self.folded, self.muted, self.last = {}, {}, {}, set(), False, 0
+        self.known, self.docks, self.tabs, self.folded = {}, {}, {}, set()
 
     def _window(self, number):
         return self.x.create_resource_object("window", number)
@@ -193,22 +193,6 @@ class Bars:
         if dock in self.docks:
             self.folded ^= {self.docks[dock][1]}
             self.all_again()
-
-    def allowed(self, x, y, buttons):
-        """Takes the right mouse button away over the dock, but not over the clock or a window that covers the dock."""
-        right = buttons & 4
-        if right and not self.last & 4:
-            self.muted = self._on_dock(x, y)
-        self.last = buttons
-        return buttons & ~4 if self.muted and right else buttons
-
-    def _on_dock(self, x, y):
-        hit = [number for number, (clock, part, (left, top, width, height)) in self.docks.items() if not clock and part not in self.folded and left <= x < left + width and top <= y < top + height]
-        try:
-            top = hit and self.root.translate_coords(self.root, x, y).child
-            return bool(top) and (top.id in hit or any(child.id in hit for child in top.query_tree().children))
-        except (error.XError, AttributeError):
-            return False
 
     def show_hands(self):
         # The pointer turns into a hand over the dock, its plugins are windows inside of it.
