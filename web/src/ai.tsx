@@ -40,14 +40,14 @@ function AddKey() {
   const { busy, run } = useTask();
   return (
     <form autoComplete="off" onSubmit={(e) => (e.preventDefault(), void run("key", () => api("PUT", "helper", { provider, key })))}>
-      <p>An AI can work in this PC for you, on its own screen that you can watch or next to you on yours. You pay for it with your own key.</p>
+      <p>The AI works in this PC for you. You pay with your own key.</p>
       <div className="choice" role="radiogroup" aria-label="AI">
         {Object.entries(PROVIDERS).map(([id, { name, maker: by }]) => (
           <label key={id} data-chosen={provider === id}><input type="radio" name="provider" checked={provider === id} onChange={() => setProvider(id as HelperProvider)} /><span>{name}<small>{by}</small></span></label>
         ))}
       </div>
       <label>Your API key from {maker}<input data-first type="password" autoComplete="off" required placeholder={start} value={key} onChange={(e) => setKey(e.target.value)} /></label>
-      <p className="quiet">You get a key on the <a href={address} target="_blank" rel="noreferrer">{page}</a>. A normal subscription does not include it. The key is only kept in memory on the host computer until Cloud-PC is closed. It never gets into the shared PC, and nobody else can use it. Use it only if you trust the person who runs this Cloud-PC.</p>
+      <p className="quiet">Get one on the <a href={address} target="_blank" rel="noreferrer">{page}</a>. It stays in memory on the host computer until Cloud-PC is closed, so only use it if you trust the host.</p>
       <footer><button type="submit" className="main" disabled={!!busy}>{busy ? "Checking the key" : "Use this key"}</button></footer>
     </form>
   );
@@ -74,8 +74,8 @@ function Talk({ pc, helper, onWatch, part }: Omit<Props, "helper" | "onClose"> &
         </footer>
       ) : (
         <form onSubmit={(e) => (e.preventDefault(), void run("ask", () => api("POST", `pcs/${pc.id}/helper`, { text, part: mine ? part : undefined })).then((ok) => ok && setText("")))}>
-          <label>What should {helper.name} do?<textarea data-first required rows={3} maxLength={8000} placeholder="Start the project, open it in the browser and tell me why the login page stays empty" value={text} onChange={(e) => setText(e.target.value)} /></label>
-          {part !== null && <label className="switch"><input type="checkbox" checked={mine} onChange={(e) => (setMine(e.target.checked), localStorage.setItem("ai-here", e.target.checked ? "yes" : "no"))} /><span>Work on my screen<small>{helper.name} works next to you with its own mouse pointer. Off, it gets a screen of its own.</small></span></label>}
+          <label>What should {helper.name} do?<textarea data-first required rows={3} maxLength={8000} placeholder="Find out why the login page stays empty" value={text} onChange={(e) => setText(e.target.value)} /></label>
+          {part !== null && <label className="switch"><input type="checkbox" checked={mine} onChange={(e) => (setMine(e.target.checked), localStorage.setItem("ai-here", e.target.checked ? "yes" : "no"))} /><span>Work on my screen</span></label>}
           <footer>
             {here && helper.screen !== null && pc.screens.some((s) => s.screen === helper.screen) && <button type="button" onClick={() => onWatch(helper.screen!)}>See its screen</button>}
             <button type="submit" className="main" disabled={!!busy}>Start</button>
@@ -92,8 +92,8 @@ function Talk({ pc, helper, onWatch, part }: Omit<Props, "helper" | "onClose"> &
             </select></label>
             <label>Cost limit in dollars<input type="number" min="0.05" max="100" step="0.05" value={limit} disabled={working} onChange={(e) => setLimit(e.target.value)} onBlur={() => Number(limit) !== helper.limit && change({ limit: Number(limit) })} /></label>
           </div>
-          <p className="quiet">The cost is an estimate. {helper.name} stops by itself at the limit. You see the exact amount at {helper.maker}.</p>
-          <footer><button type="button" onClick={() => void run("forget", () => api("DELETE", "helper"))}>Remove my key or use another AI</button></footer>
+          <p className="quiet">An estimate. {helper.maker} shows the exact amount.</p>
+          <footer><button type="button" onClick={() => void run("forget", () => api("DELETE", "helper"))}>Remove my key</button></footer>
         </div>
       </details>
     </>

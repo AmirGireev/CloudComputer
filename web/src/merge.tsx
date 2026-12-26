@@ -31,8 +31,8 @@ function Lines({ title, lines, all, tone }: { title: string; lines: string[]; al
 function Difference({ side, only }: { side: MergeSide; only?: string }) {
   if (side.picture) return <img src={side.picture} alt="" />;
   if (!side.more || !side.less) return <p className="quiet">This kind of file has no preview.</p>;
-  if (only && !side.more.length && side.less.length) return <p className="quiet">Has nothing that the other one doesn't have.</p>;
-  if (!side.more.length && !side.less.length) return <p className="quiet">The words are the same. Only the look or something invisible changed.</p>;
+  if (only && !side.more.length && side.less.length) return <p className="quiet">Nothing extra in this one.</p>;
+  if (!side.more.length && !side.less.length) return <p className="quiet">Only the look or something invisible changed.</p>;
   return (<>
     <Lines title={only ?? "Added"} lines={side.more} all={side.added ?? 0} tone="more" />
     <Lines title="Removed" lines={only ? [] : side.less} all={side.removed ?? 0} tone="less" />
@@ -128,8 +128,8 @@ export function Merge({ pc, family, onClose, onDone }: { pc: Pc; family: Pc[]; o
       </div>
       {!plan && !problem && <p className="quiet" role="status"><span className="working" /> Comparing both PCs</p>}
       {problem && <p className="warn">{problem}</p>}
-      {nothing && <p>{target.name} already has everything from {source.name}. There is nothing to merge.</p>}
-      {plan && !nothing && <p><strong>{source.name} has {sum}.</strong> {open ? `${count(open, "question")} for you, the rest happens by itself.` : "You don't have to decide anything."}</p>}
+      {nothing && <p>{target.name} already has everything from {source.name}. </p>}
+      {plan && !nothing && <p><strong>{source.name} has {sum}.</strong> {open ? `${count(open, "question")} for you.` : "Nothing to decide."}</p>}
 
       {single.length + groups.length > 1 && (
         <div className="actions">
@@ -156,8 +156,8 @@ export function Merge({ pc, family, onClose, onDone }: { pc: Pc; family: Pc[]; o
       {groups.map((group) => (
         <fieldset key={group.key} className="conflict">
           <legend><Icon kind={group.kind} />{group.kind === "settings" ? "Settings of programs" : group.names[0]}</legend>
-          <p>{group.kind === "settings" ? `The settings of ${andList(group.names.map((name) => name.replace("Settings of ", "")))} are different on both PCs. Your own files are not affected. If you are not sure, leave it as it is.`
-            : group.kind === "git" ? "Both PCs have different commits. Only one history can stay." : "Some files of programs are different on both PCs."}</p>
+          <p>{group.kind === "settings" ? `The settings of ${andList(group.names.map((name) => name.replace("Settings of ", "")))} are different. If you are not sure, leave it.`
+            : group.kind === "git" ? "Both have different commits. Only one history can stay." : "Some program files are different."}</p>
           <div className="sides">
             <label data-chosen={choices[group.paths[0]!] === "ours"}>{answer(group.key, group.paths, "ours", `Leave it as it is in ${target.name}`)}</label>
             <label data-chosen={choices[group.paths[0]!] === "theirs"}>{answer(group.key, group.paths, "theirs", `Take it from ${source.name}`)}</label>
@@ -177,7 +177,7 @@ export function Merge({ pc, family, onClose, onDone }: { pc: Pc; family: Pc[]; o
           </ul>
         </section>
       )}
-      <p className="quiet">{source.name} stays as it is. {target.name} is saved first, so you can undo the merge at any time in History.</p>
+      <p className="quiet">You can undo this in History.</p>
       <footer>
         <button type="button" onClick={compare} disabled={(!plan && !problem) || !!busy}><RefreshCw />Compare again</button>
         <button type="button" className="main" disabled={!plan || !!nothing || open > 0 || !!busy} onClick={() => void merge()}>{busy ? "Merging" : open ? `Answer ${count(open, "question")} first` : `Merge into ${target.name}`}</button>

@@ -34,15 +34,15 @@ export function ShareTwin({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   const twin = pc.twin, others = twin?.others ?? [];
   return (
     <Panel title={`${pc.name} on several computers`} onClose={onClose}>
-      <p>A friend gets this PC on their own computer too and can start it there, even when your computer is off. You keep it as well.</p>
+      <p>A friend gets this PC too and can start it when your computer is off.</p>
       {code ? <>
         <CopyLink link={code} label="Code for your friend" />
         <ol className="quiet">
-          <li>Send the code to your friend. They need Cloud-PC on their computer.</li>
-          <li>They choose "Take over a PC" there and paste the code.</li>
-          <li>Leave Cloud-PC open on both computers until everything is copied.</li>
+          <li>Send the code to a friend who has Cloud-PC.</li>
+          <li>They choose "Take over a PC" and paste it.</li>
+          <li>Leave Cloud-PC open on both computers until it is copied.</li>
         </ol>
-        <p className="quiet">The code works once and for two days, as long as Cloud-PC stays open here.</p>
+        <p className="quiet">Works once, for two days.</p>
       </> : (!twin || twin.mine) && <footer><button type="button" className={others.length ? "" : "main"} disabled={!!busy} onClick={() => void run("code", async () => setCode((await api<{ code: string }>("POST", `pcs/${pc.id}/twin`)).code))}>{busy === "code" ? "Making the code" : others.length ? "Add another friend" : "Make a code"}</button></footer>}
       {others.length > 0 && (
         <ul className="rows">
@@ -54,8 +54,8 @@ export function ShareTwin({ pc, onClose }: { pc: Pc; onClose: () => void }) {
         </ul>
       )}
       {twin?.problem && <p>The last transfer did not finish and is tried again: {twin.problem}</p>}
-      {!!twin?.beside.length && <div className="quiet"><p>Changed on both computers, so both versions were kept:</p><ul>{twin.beside.map((path) => <li key={path}>{path.replace("/home/pc/", "")}</li>)}</ul></div>}
-      <p className="quiet">It runs on one computer at a time. Whoever comes second joins there. While both computers are on, changes are sent directly between them, encrypted. Copies and browser logins stay where they are. If you take it back, your friend keeps what they already have.</p>
+      {!!twin?.beside.length && <div className="quiet"><p>Changed on both, so both versions were kept:</p><ul>{twin.beside.map((path) => <li key={path}>{path.replace("/home/pc/", "")}</li>)}</ul></div>}
+      <p className="quiet">It runs on one computer at a time. Copies and browser logins are not shared.</p>
     </Panel>
   );
 }
@@ -66,10 +66,10 @@ export function StaleTwin({ pc, reason, go, onClose }: { pc: Pc; reason: string;
     <Panel title="Your state may be old" onClose={onClose}>
       <p>{reason}</p>
       <p>Your state is from {whenText(pc.twin?.at ?? 0)}.</p>
-      <p className="quiet">You can wait until the other computer is on. Or work in a copy and bring it back later. If you turn it on anyway and both of you change the same file, both versions are kept.</p>
+      <p className="quiet">If both of you change the same file, both versions are kept.</p>
       <footer>
         <button type="button" disabled={!!busy} onClick={() => void run("on", async () => (await api("POST", `pcs/${pc.id}/on`, { anyway: true }), go(`/pc/${pc.id}`)))}>{busy === "on" ? "Turning on" : "Turn on anyway"}</button>
-        <button type="button" className="main" disabled={!!busy} onClick={() => void run("copy", async () => go(`/pc/${(await api<{ id: string }>("POST", `pcs/${pc.id}/branch`, {})).id}`))}>{busy === "copy" ? "Making a copy" : "Work in a copy"}</button>
+        {pc.rules.copies > 0 && <button type="button" className="main" disabled={!!busy} onClick={() => void run("copy", async () => go(`/pc/${(await api<{ id: string }>("POST", `pcs/${pc.id}/branch`, {})).id}`))}>{busy === "copy" ? "Making a copy" : "Work in a copy"}</button>}
       </footer>
     </Panel>
   );

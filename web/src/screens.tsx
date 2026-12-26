@@ -6,7 +6,6 @@ import { api } from "./api.ts";
 import { Line, live, useLive } from "./live.ts";
 import { Panel, useTask } from "./parts.tsx";
 import { Stage, type Target } from "./stage.tsx";
-import type { Item } from "./uploads.tsx";
 
 const BAR = 38, SMALLEST = 220;
 const nothing = () => {};
@@ -38,7 +37,7 @@ export function openWindow({ pc, screen, part }: Pulled, at?: { screenX: number;
   const mine = live.state?.pcs.find((p) => p.id === pc)?.screens.find((s) => s.screen === screen)?.person === live.state?.me;
   const place = at ? `,left=${Math.round(at.screenX - 640)},top=${Math.round(at.screenY - 60)}` : "";
   const opened = window.open(`/screen/${pc}/${mine ? "me" : screen}/${part}`, `cloudpc-${pc}-${screen}-${part}`, `popup,width=1280,height=800${place}`);
-  if (!opened) live.toast("Your browser blocked the new window. Allow it in the address bar and try again.", "problem");
+  if (!opened) live.toast("Your browser blocked the new window. Allow it and try again.", "problem");
   return !!opened;
 }
 
@@ -62,10 +61,9 @@ interface FloatProps {
   onRaise: (key: number) => void;
   onBig: (float: Pulled) => void;
   onWindow: (float: Pulled, at?: { screenX: number; screenY: number }) => void;
-  onFiles: (items: Item[]) => void;
 }
 
-export function FloatWindow({ float, level, onChange, onRaise, onBig, onWindow, onFiles }: FloatProps) {
+export function FloatWindow({ float, level, onChange, onRaise, onBig, onWindow }: FloatProps) {
   const { state } = useLive();
   const [line] = useState(() => new Line());
   const grip = useRef<{ x: number; y: number; left: number; top: number; width: number } | null>(null);
@@ -113,7 +111,7 @@ export function FloatWindow({ float, level, onChange, onRaise, onBig, onWindow, 
         <button type="button" className="icon" title="Put it back" aria-label="Put it back" onClick={close}><X /></button>
       </header>
       <div className="float-body" style={{ aspectRatio: shape }}>
-        <Stage line={line} float target={float} volume={0} typing={false} onTyping={nothing} onAt={nothing} onLost={close} onFiles={onFiles} />
+        <Stage line={line} float target={float} volume={0} typing={false} onTyping={nothing} onAt={nothing} onLost={close} />
       </div>
       <i className="corner" onPointerDown={start} onPointerMove={size} onPointerUp={stop} onPointerCancel={stop} />
     </section>
@@ -209,7 +207,7 @@ export function Screens({ family, people, me, phone, current, visit, onAdd, onOw
     const askClose = () => setClosing({
       path: `pcs/${pc.id}/screens/${screen.screen}/${part.part}`,
       title: `Close ${mine ? (several ? `your screen ${index + 1}` : "your screen") : `${owner?.name ?? "this guest"}'s screen${several ? ` ${index + 1}` : ""}`}?`,
-      text: screen.own ? "Nobody can see or control it any more." : several ? "Open windows move to the other screen. Nothing gets lost." : "All programs on it are closed. Anything that is not saved is lost.",
+      text: screen.own ? "Nobody can see it any more." : several ? "Its windows move to the other screen." : "Its programs are closed. Unsaved work is lost.",
     });
     return (
       <div key={`${screen.screen}/${part.part}`} className="mini" data-spot={JSON.stringify({ pc: pc.id, screen: screen.screen })} style={{ "--owner": colorOf(screen) } as CSSProperties} data-active={active}>
@@ -257,21 +255,21 @@ export function Screens({ family, people, me, phone, current, visit, onAdd, onOw
   const groups = (pc: Pc) => pc.screens.map((screen) => ({ screen, key: `${pc.id}/${screen.screen}`, shown: screen.parts.map((part, index) => ({ screen, part, index })) }));
   const lane = (pc: Pc) => {
     const all = groups(pc), here = pc.id === current.pc, mine = pc.screens.find((s) => s.person === me.id);
-    const full = (mine?.parts.length ?? 0) >= pc.rules.screens;
+    const most = pc.may.screens, full = (mine?.parts.length ?? 0) >= most;
     const one = ({ screen, key, shown }: (typeof all)[number]) => (phone || shown.length < 2 ? shown.map((s) => card(pc, s)) : pile(pc, key, shown, nameOf(screen)));
-    const first = here && !mine && pc.status === "on";
+    const first = here && !mine && pc.status === "on" && most > 0;
     return (
       <section key={pc.id} className="lane" data-main={!pc.parent} data-here={here}>
         <h3>{pc.name}</h3>
         <div>
           {!phone && !here && all.length > 1 ? pile(pc, pc.id, all.flatMap((group) => group.shown), "All screens") : (<>
             {all.filter((group) => group.screen === mine).map(one)}
-            {here && mine && !phone && <button type="button" className="enter" disabled={full} title={full ? `Everyone can have ${pc.rules.screens} ${pc.rules.screens === 1 ? "screen" : "screens"} on this PC` : undefined} onClick={onAdd}><Plus />Add screen</button>}
+            {here && mine && !phone && <button type="button" className="enter" disabled={full} title={full ? `You can have ${most} here` : undefined} onClick={onAdd}><Plus />Add screen</button>}
             {first && <button type="button" className="enter" onClick={() => visit({ pc: pc.id, screen: null })}><Plus />Add my screen</button>}
-            {here && !phone && !pc.screens.some((s) => s.person === `pc-${me.id}`) && <button type="button" className="enter" title="Show your own computer as one more screen" onClick={onOwnPc}><MonitorUp />My own PC</button>}
+            {here && !phone && !pc.own && most > 0 && !pc.screens.some((s) => s.person === `pc-${me.id}`) && <button type="button" className="enter" onClick={onOwnPc}><MonitorUp />My own PC</button>}
             {all.filter((group) => group.screen !== mine).map(one)}
           </>)}
-          {!mine && !first && <button type="button" className="enter" disabled={!pc.may.start && pc.status !== "on" && pc.status !== "starting"} onClick={() => visit({ pc: pc.id, screen: null })}>{pc.status === "on" ? "Work here" : pc.status === "starting" ? "Starting" : pc.may.start ? "Turn on" : "Off"}</button>}
+          {!mine && !first && !pc.own && (most > 0 || !here || pc.status !== "on") && <button type="button" className="enter" disabled={!pc.may.start && pc.status !== "on" && pc.status !== "starting"} onClick={() => visit({ pc: pc.id, screen: null })}>{pc.status === "on" ? (most ? "Work here" : "Watch") : pc.status === "starting" ? "Starting" : pc.may.start ? "Turn on" : "Off"}</button>}
         </div>
       </section>
     );

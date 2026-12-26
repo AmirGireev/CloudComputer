@@ -7,7 +7,7 @@ import { api, errorText } from "./api.ts";
 import { fileLink } from "./carry.ts";
 import { live, useLive } from "./live.ts";
 import { Face, Panel, sizeText, useTask } from "./parts.tsx";
-import { picked, useUploads } from "./uploads.tsx";
+import { picked, uploads } from "./uploads.tsx";
 
 function Code({ text }: { text: string }) {
   const code = qrcode(0, "M");
@@ -45,8 +45,8 @@ function Reach({ sharing }: { sharing: Sharing }) {
   return (
     <fieldset>
       <legend>Who can reach it</legend>
-      <label className="switch"><input type="checkbox" checked={sharing.home} disabled={busy === "share"} onChange={(e) => share({ home: e.target.checked })} /><span>My home network<small>Phones and computers on the same Wi-Fi. Windows may ask for permission.</small></span></label>
-      <label className="switch"><input type="checkbox" checked={sharing.internet !== "off"} disabled={busy === "share"} onChange={(e) => share({ internet: e.target.checked })} /><span>The internet<small>{sharing.internet === "starting" ? "Getting a link" : "Anyone who has the link can join from anywhere. It is a temporary link through Cloudflare and changes every time you turn this on."}</small></span></label>
+      <label className="switch"><input type="checkbox" checked={sharing.home} disabled={busy === "share"} onChange={(e) => share({ home: e.target.checked })} /><span>My home network<small>Devices on the same Wi-Fi</small></span></label>
+      <label className="switch"><input type="checkbox" checked={sharing.internet !== "off"} disabled={busy === "share"} onChange={(e) => share({ internet: e.target.checked })} /><span>The internet<small>{sharing.internet === "starting" ? "Getting a link" : "A new link through Cloudflare each time"}</small></span></label>
       {sharing.problem && <p className="warn">{sharing.problem}</p>}
     </fieldset>
   );
@@ -64,14 +64,14 @@ export function Invite({ pc, onClose }: { pc: Pc; onClose: () => void }) {
     void run("load", async () => setLink((await api<{ link: string }>("GET", `pcs/${pc.id}/link`)).link));
   }, [pc.id, token, sharing?.home, sharing?.internet]);
 
-  const reach = sharing?.internet === "on" ? "Works from anywhere." : sharing?.home ? "Works for devices in your home network." : sharing ? "Works only on this computer until you open it below." : "";
+  const reach = sharing?.internet === "on" ? "Works from anywhere." : sharing?.home ? "Works in your home network." : sharing ? "Works only on this computer until you open it below." : "";
 
   return (
     <Panel title="Invite people" onClose={onClose}>
       <CopyLink link={link} label="Invitation link" />
       <div className="reach">
         {link && !link.includes("//localhost") && <Code text={link} />}
-        <p className="quiet">{reach} Everyone with this link can use this PC and all its copies.</p>
+        <p className="quiet">{reach} Everyone with the link can join.</p>
       </div>
       {sharing && <Reach sharing={sharing} />}
       {others.length > 0 && (
@@ -100,15 +100,15 @@ export function HandOver({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   }, [pc.id, open, sharing.home, sharing.internet]);
   return (
     <Panel title={`Hand over ${pc.name}`} onClose={onClose}>
-      <p>Someone else can take this PC over with all its files and programs. From then on it runs on their computer and needs nothing from yours.</p>
+      <p>The PC moves to another computer with all files and programs.</p>
       <Reach sharing={sharing} />
       {open && <CopyLink link={link} label="Handover link" />}
       <ol className="quiet">
-        <li>Send the link to that person. They need Cloud-PC on their computer.</li>
-        <li>They choose "Take over a PC" there and paste the link.</li>
-        <li>Your PC turns off when everything has arrived. It stays here until you delete it.</li>
+        <li>Send the link to someone who has Cloud-PC.</li>
+        <li>They choose "Take over a PC" and paste it.</li>
+        <li>Leave Cloud-PC open until your PC turns off.</li>
       </ol>
-      <p className="quiet">The link works once and for two hours. Leave Cloud-PC open until then. Browser logins are not handed over, and everyone needs a new invitation.</p>
+      <p className="quiet">Works once, for two hours. Browser logins are left out.</p>
     </Panel>
   );
 }
@@ -128,7 +128,7 @@ export function TakeOver({ onClose, onDone }: { onClose: () => void; onDone: (id
         <label>Link or code from the other person<input data-first required value={link} placeholder="https:// or cloud-pc-" onChange={(e) => setLink(e.target.value)} /></label>
         <footer><button type="submit" className="main" disabled={!!busy || !link.trim()}>{busy === "link" ? "Connecting" : "Take it over"}</button></footer>
       </form>
-      {busy && <p className="quiet" role="status"><span className="working" /> This takes a few minutes, depending on how much is on the PC. Leave this window open.</p>}
+      {busy && <p className="quiet" role="status"><span className="working" /> This takes a few minutes. Leave this window open.</p>}
       <fieldset>
         <legend>Or open a saved PC</legend>
         <button type="button" disabled={!!busy} onClick={() => file.current!.click()}><FolderOpen />{busy === "file" ? "Opening the file" : "Choose a .cloudpc file"}</button>
@@ -158,11 +158,10 @@ export function Files({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   useEffect(() => void load(), [load]);
 
   const inside = (name: string) => (path ? `${path}/${name}` : name);
-  const { start, progress, dialog } = useUploads(pc.id);
   const send = (files: HTMLInputElement) => {
-    const items = picked(files.files ?? []);
+    const chosen = picked(files.files ?? []);
     files.value = "";
-    if (items.length) void start(path, items).then(load);
+    void uploads.add(pc.id, path, chosen, false).then(load);
   };
   const link = (name: string, folder: boolean) => fileLink(pc.id, inside(name), folder);
   const drag = (e: React.DragEvent, name: string, folder: boolean) => {
@@ -180,7 +179,6 @@ export function Files({ pc, onClose }: { pc: Pc; onClose: () => void }) {
         <input ref={input} type="file" multiple hidden onChange={(e) => send(e.target)} />
         <input ref={folder} type="file" webkitdirectory="" hidden onChange={(e) => send(e.target)} />
       </div>
-      {progress !== null && <progress value={progress} max={1} aria-label="Upload progress" />}
       {problem && <p className="warn">{problem}</p>}
       {list && !list.items.length && <p className="quiet">This folder is empty.</p>}
       <ul className="rows files">
@@ -194,11 +192,9 @@ export function Files({ pc, onClose }: { pc: Pc; onClose: () => void }) {
         ))}
       </ul>
       <footer>
-        <a className="button" href={`/api/pcs/${pc.id}/save`} download><Save />Save the whole PC as a file</a>
+        <a className="button" href={`/api/pcs/${pc.id}/save`} download><Save />Save the PC as a file</a>
       </footer>
-      <p className="quiet">You can also drag files from here, or straight from the desktop of the PC, out to your own computer.</p>
-      <p className="quiet">The saved file holds all files and the list of programs. Open it with Cloud-PC on another computer to continue there. Browser logins are left out.</p>
-      {dialog}
+      <p className="quiet">You can drag files out to your own computer.</p>
     </Panel>
   );
 }
@@ -207,11 +203,11 @@ export function NewBranch({ pc, onClose, onDone }: { pc: Pc; onClose: () => void
   const [name, setName] = useState("");
   const { busy, run } = useTask();
   return (
-    <Panel title={`Try something in a copy of ${pc.name}`} onClose={onClose}>
+    <Panel title={`Copy ${pc.name}`} onClose={onClose}>
       <form onSubmit={(e) => (e.preventDefault(), void run("branch", async () => onDone((await api<{ id: string }>("POST", `pcs/${pc.id}/branch`, { name })).id)))}>
-        <p>The copy has all files and programs. Change anything there, the original stays as it is. If you like the result, bring it back. If not, delete the copy.</p>
+        <p>Try anything in the copy. {pc.name} stays as it is, and you can merge later.</p>
         <label>Name<input data-first value={name} maxLength={40} placeholder="Try a new layout" onChange={(e) => setName(e.target.value)} /></label>
-        <p className="quiet">Save your work first, open windows are not copied. Everyone in here pauses until the copy is made.</p>
+        <p className="quiet">Save your work first. Everyone here pauses for a moment.</p>
         <footer><button type="submit" className="main" disabled={!!busy}>{busy ? "Copying the PC" : "Make the copy"}</button></footer>
       </form>
     </Panel>

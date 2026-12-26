@@ -1,13 +1,14 @@
 // Shows all shared PCs with their branches and lets the host add new ones.
-import { FolderInput, MonitorSmartphone, Pencil, Plus, Power, Send, Settings, Trash2 } from "lucide-react";
-import { useEffect, useState, type CSSProperties } from "react";
-import type { Pc, Setup, ToClient } from "../../shared/protocol.ts";
+import { FolderInput, Monitor, MonitorSmartphone, Pencil, Plus, Power, Send, Settings, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import type { Pc, Rules, Setup, ToClient } from "../../shared/protocol.ts";
 import { api } from "./api.ts";
 import { Backdrop } from "./backdrop.tsx";
 import { useLive } from "./live.ts";
 import { HandOver, TakeOver } from "./panels.tsx";
 import { Face, Panel, useTask } from "./parts.tsx";
-import { AppSettings, PcSettings } from "./rules.tsx";
+import { AppSettings, PcSettings, RuleFields } from "./rules.tsx";
+import { bridge } from "./share.ts";
 import { elsewhere, joinThere, ShareTwin, StaleTwin, twinText } from "./twin.tsx";
 import { coverOf } from "./walls.ts";
 
@@ -40,11 +41,9 @@ export function Home({ go }: { go: (path: string) => void }) {
     };
   }, [me?.host]);
 
-  if (!state || !me) return <main className="home"><Backdrop /><p>Connecting to the host</p></main>;
-  const roots = state.pcs.filter((pc) => !pc.parent).sort((a, b) => Number(b.status === "on") - Number(a.status === "on") || a.createdAt - b.createdAt);
-  const usable = !me.host || (setup?.docker === "ready" && setup.image === "ready");
-
-  const first = (me.host && setup && !usable) || (usable && !roots.length);
+  if (!state || !me) return <main className="home"><Backdrop /><p>Connecting</p></main>;
+  const linux = !me.host || (setup?.docker === "ready" && setup.image === "ready"), usable = linux || !!bridge;
+  const roots = state.pcs.filter((pc) => !pc.parent && (linux || pc.own)).sort((a, b) => Number(b.status === "on") - Number(a.status === "on") || a.createdAt - b.createdAt);
   return (
     <main className="home">
       <Backdrop />
@@ -54,26 +53,27 @@ export function Home({ go }: { go: (path: string) => void }) {
         <div className="actions">
           <button type="button" className="me" onClick={() => setNaming({ title: "Your name", name: me.name, path: "me" })}><Face person={me} /><span>{me.name}</span></button>
           {me.host && state.settings && <button type="button" onClick={() => setOpen("settings")}><Settings />Settings</button>}
-          {me.host && usable && !first && <>
-            <button type="button" onClick={() => setOpen("take")}><FolderInput />Take over a PC</button>
+          {me.host && usable && roots.length > 0 && <>
+            {linux && <button type="button" onClick={() => setOpen("take")}><FolderInput />Take over a PC</button>}
             <button type="button" className="main" onClick={() => setAdding(true)}><Plus />New PC</button>
           </>}
         </div>
       </header>
-      {me.host && setup && !usable && <SetupSteps setup={setup} onWake={() => void run("wake", async () => setSetup(await api<Setup>("POST", "setup/docker")))} onBuild={() => void run("build", async () => setSetup(await api<Setup>("POST", "setup")))} />}
-      {usable && !roots.length && (
+      {me.host && setup && !linux && <SetupSteps setup={setup} onWake={() => void run("wake", async () => setSetup(await api<Setup>("POST", "setup/docker")))} onBuild={() => void run("build", async () => setSetup(await api<Setup>("POST", "setup")))} />}
+      {me.host && setup && !linux && !roots.length && bridge && <button type="button" className="instead" onClick={() => setAdding(true)}><Monitor />Share this Windows PC instead</button>}
+      {linux && !roots.length && (
         <section className="empty">
           <h2>{me.host ? "One computer, everyone inside" : "This PC is gone"}</h2>
-          <p>{me.host ? "Create a PC, send the link, and use it together. Everyone gets their own screen, or you share one." : "The host deleted it. Ask for a new link."}</p>
+          <p>{me.host ? "Create a PC, send the link and use it together." : "Ask the host for a new link."}</p>
           {me.host && <div className="acts">
             <button type="button" className="main" onClick={() => setAdding(true)}><Plus />Create the first PC</button>
             <button type="button" onClick={() => setOpen("take")}>Take over a PC</button>
           </div>}
         </section>
       )}
-      {usable && !!roots.length && <section className="welcome"><h2>Pick a PC</h2><p>{lively(state)}</p></section>}
+      {!!roots.length && <section className="welcome"><h2>Pick a PC</h2><p>{lively(state)}</p></section>}
       {roots.map((pc) => <ul key={pc.id} className="family"><Branch pc={pc} go={go} onRemove={setRemoving} onName={setNaming} onGive={setGiving} onRules={setRuling} onShare={(pc) => setSharing(pc.id)} /></ul>)}
-      {adding && <NewPc onClose={() => setAdding(false)} go={go} />}
+      {adding && <NewPc linux={linux} onClose={() => setAdding(false)} go={go} />}
       {open === "take" && <TakeOver onClose={() => setOpen("")} onDone={(id, shared) => (shared ? setOpen("") : go(`/pc/${id}`))} />}
       {open === "settings" && state.settings && <AppSettings settings={state.settings} onClose={() => setOpen("")} />}
       {ruling && <PcSettings pc={ruling} onClose={() => setRuling(null)} />}
@@ -82,7 +82,7 @@ export function Home({ go }: { go: (path: string) => void }) {
       {naming && <Rename {...naming} onClose={() => setNaming(null)} />}
       {removing && (
         <Panel title={`Delete ${removing.name}?`} onClose={() => setRemoving(null)}>
-          <p>All its files and programs are deleted for everyone. This cannot be undone.{removing.parent ? " Bring the changes back first if you want to keep them." : " Save it as a file first if you want to keep it."}</p>
+          <p>{removing.own ? "Nobody can open it any more. Your own files stay." : "All its files and programs are gone for everyone. This cannot be undone."}</p>
           <footer>
             <button type="button" onClick={() => setRemoving(null)}>Keep it</button>
             <button type="button" className="danger" disabled={busy === "delete"} onClick={() => void run("delete", () => api("DELETE", `pcs/${removing.id}`)).then((ok) => ok && setRemoving(null))}>{busy === "delete" ? "Deleting" : "Delete"}</button>
@@ -96,7 +96,7 @@ export function Home({ go }: { go: (path: string) => void }) {
 function lively({ pcs, people, me }: Extract<ToClient, { t: "state" }>) {
   const on = pcs.filter((pc) => pc.status === "on").length;
   const inside = people.filter((p) => p.at && p.id !== me && pcs.some((pc) => pc.id === p.at!.pc)).map((p) => p.name);
-  if (!on) return "All of them are off right now.";
+  if (!on) return "All are off.";
   const names = inside.length > 3 ? `${inside.length} people are` : inside.length > 1 ? `${inside.slice(0, -1).join(", ")} and ${inside.at(-1)} are` : inside.length ? `${inside[0]} is` : "";
   return `${on === 1 ? "One is" : `${on} are`} on${names ? `, and ${names} inside` : ""}.`;
 }
@@ -127,11 +127,10 @@ function Branch({ pc, go, onRemove, onName, onGive, onRules, onShare }: { onShar
   const children = state!.pcs.filter((c) => c.parent === pc.id).sort((a, b) => a.createdAt - b.createdAt);
   const here = state!.people.filter((p) => p.at?.pc === pc.id);
   const parent = state!.pcs.find((p) => p.id === pc.parent);
-  const maker = state!.people.find((p) => p.id === pc.createdBy);
   const picture = pc.screens.flatMap((s) => s.parts.map((p) => thumbs.get(`${pc.id}/${s.screen}/${p.part}`))).find(Boolean);
   const on = pc.status === "on";
   const mayChange = me.host || pc.createdBy === me.id;
-  const locked = !pc.may.start && (pc.status === "off" || pc.status === "error");
+  const locked = !pc.may.start && (pc.own ? !on : pc.status === "off" || pc.status === "error");
   const there = elsewhere(pc), about = twinText(pc);
   const [stale, setStale] = useState("");
   const open = () => {
@@ -147,26 +146,24 @@ function Branch({ pc, go, onRemove, onName, onGive, onRules, onShare }: { onShar
       go(`/pc/${pc.id}`);
     });
   };
-  const words = pc.given && !on ? "Handed over. You can delete it here." : locked ? "Off. Ask the host to turn it on." : { on: here.length ? "" : "On, nobody here", off: there ? "" : "Off", starting: "Starting", busy: pc.note, error: pc.note || "Could not start" }[pc.status];
+  const words = pc.own ? (on ? (here.length ? "" : "Shown, nobody here") : "Not shown") : pc.given && !on ? "Handed over" : locked ? "Off. Ask the host to turn it on." : { on: here.length ? "" : "On, nobody here", off: there ? "" : "Off", starting: "Starting", busy: pc.note, error: pc.note || "Could not start" }[pc.status];
   return (<>
-    <li className={pc.parent ? "pc copy-of" : "pc"} data-status={pc.status} style={{ "--maker": maker?.color ?? "var(--line)" } as CSSProperties}>
-      <div className="monitor">
-        <button type="button" className="glass" disabled={locked || !!busy} onClick={open} aria-label={`Open ${pc.name}`} style={{ backgroundImage: coverOf(pc.id) }}>
-          {picture && on ? <img src={picture} alt="" /> : pc.status === "starting" && <span className="working" />}
-        </button>
-      </div>
+    <li className={pc.parent ? "pc copy-of" : "pc"} data-status={pc.status}>
+      <button type="button" className="glass" disabled={locked || !!busy} onClick={open} aria-label={`Open ${pc.name}`} style={{ backgroundImage: coverOf(pc.id) }}>
+        {picture && on ? <img src={picture} alt="" /> : pc.status === "starting" && <span className="working" />}
+      </button>
       <div className="about">
         <h2>{pc.name}</h2>
         {parent && <p className="quiet">Copy of {parent.name}</p>}
         {here.length ? <p className="faces">{here.map((p) => <Face key={p.id} person={p} />)}<span>{here.map((p) => (p.id === me.id ? "You" : p.name)).join(", ")}</span></p> : words && <p className="quiet">{words}</p>}
         {about && <p className="quiet" role="status">{pc.twin!.busy && <span className="working" />} {about}</p>}
         <div className="acts">
-          <button type="button" className={pc.parent ? "" : "main"} disabled={locked || !!busy || (pc.twin?.first && !there)} onClick={open}>{there ? "Join" : busy === "open" ? "Turning on" : on ? "Open" : "Turn on"}</button>
-          {pc.may.stop && on && <button type="button" className="icon" disabled={!!busy} title="Turn off" aria-label={`Turn off ${pc.name}`} onClick={() => void run("power", () => api("POST", `pcs/${pc.id}/off`))}><Power /></button>}
+          <button type="button" className={pc.parent ? "" : "main"} disabled={locked || !!busy || (pc.twin?.first && !there)} onClick={open}>{there ? "Join" : busy === "open" ? "Turning on" : on || pc.own ? "Open" : "Turn on"}</button>
+          {pc.may.stop && on && <button type="button" className="icon" disabled={!!busy} title={pc.own ? "Stop showing" : "Turn off"} aria-label={`Turn off ${pc.name}`} onClick={() => void run("power", () => api("POST", `pcs/${pc.id}/off`))}><Power /></button>}
           {mayChange && <button type="button" className="icon" title="Rename" aria-label={`Rename ${pc.name}`} onClick={() => onName({ title: "Rename PC", name: pc.name, path: `pcs/${pc.id}` })}><Pencil /></button>}
           {me.host && !pc.parent && <button type="button" className="icon" title="Settings" aria-label={`Settings of ${pc.name}`} onClick={() => onRules(pc)}><Settings /></button>}
-          {me.host && !pc.parent && <button type="button" className="icon" title="On several computers" aria-label={`Use ${pc.name} on several computers`} onClick={() => onShare(pc)}><MonitorSmartphone /></button>}
-          {me.host && <button type="button" className="icon" title="Hand over" aria-label={`Hand over ${pc.name}`} onClick={() => onGive(pc)}><Send /></button>}
+          {me.host && !pc.parent && !pc.own && <button type="button" className="icon" title="On several computers" aria-label={`Use ${pc.name} on several computers`} onClick={() => onShare(pc)}><MonitorSmartphone /></button>}
+          {me.host && !pc.own && <button type="button" className="icon" title="Hand over" aria-label={`Hand over ${pc.name}`} onClick={() => onGive(pc)}><Send /></button>}
           {mayChange && !children.length && <button type="button" className="icon" title="Delete" aria-label={`Delete ${pc.name}`} onClick={() => onRemove(pc)}><Trash2 /></button>}
         </div>
       </div>
@@ -176,18 +173,26 @@ function Branch({ pc, go, onRemove, onName, onGive, onRules, onShare }: { onShar
   </>);
 }
 
-function NewPc({ onClose, go }: { onClose: () => void; go: (path: string) => void }) {
+function NewPc({ linux, onClose, go }: { linux: boolean; onClose: () => void; go: (path: string) => void }) {
   const [name, setName] = useState("");
+  const [own, setOwn] = useState(!linux);
+  const [rules, setRules] = useState<Rules>(useLive().state!.settings!.fresh);
   const { busy, run } = useTask();
   return (
     <Panel title="New PC" onClose={onClose}>
       <form onSubmit={(e) => {
         e.preventDefault();
-        void run("new", async () => go(`/pc/${(await api<{ id: string }>("POST", "pcs", { name })).id}`));
+        void run("new", async () => go(`/pc/${(await api<{ id: string }>("POST", "pcs", { name, own, rules })).id}`));
       }}>
-        <label>Name<input data-first value={name} maxLength={40} placeholder="Web shop" onChange={(e) => setName(e.target.value)} /></label>
-        <p className="quiet">It runs on this computer, separated from your own files and passwords.</p>
-        <footer><button type="submit" className="main" disabled={!!busy}>{busy ? "Starting the PC" : "Create PC"}</button></footer>
+        {bridge && linux && (
+          <div className="choice" role="radiogroup" aria-label="Kind of PC">
+            <label data-chosen={!own}><input type="radio" name="kind" checked={!own} onChange={() => setOwn(false)} /><span>New Linux PC<small>Everyone gets a screen</small></span></label>
+            <label data-chosen={own}><input type="radio" name="kind" checked={own} onChange={() => setOwn(true)} /><span>This Windows PC<small>Others join yours</small></span></label>
+          </div>
+        )}
+        <label>Name<input data-first value={name} maxLength={40} placeholder={own ? "My Windows PC" : "Web shop"} onChange={(e) => setName(e.target.value)} /></label>
+        <RuleFields rules={rules} own={own} onChange={setRules} />
+        <footer><button type="submit" className="main" disabled={!!busy}>{busy ? "Starting" : "Create PC"}</button></footer>
       </form>
     </Panel>
   );
@@ -199,7 +204,7 @@ function SetupSteps({ setup, onBuild, onWake }: { setup: Setup; onBuild: () => v
     return (
       <section className="empty">
         <h2>Starting Docker</h2>
-        <p role="status"><span className="working" /> This takes up to a minute. The page continues by itself.</p>
+        <p role="status"><span className="working" /> This takes up to a minute.</p>
       </section>
     );
   }
@@ -207,11 +212,11 @@ function SetupSteps({ setup, onBuild, onWake }: { setup: Setup; onBuild: () => v
     return (
       <section className="empty">
         <h2>One thing is missing</h2>
-        <p>Cloud-PC needs the free program Docker Desktop. It keeps the shared PCs apart from your own files.</p>
+        <p>Linux PCs need the free program Docker Desktop.</p>
         <ol>
-          <li>Download Docker Desktop and install it. Leave all settings as they are.</li>
-          <li>Restart Windows if it asks for it, and accept the terms when Docker opens. You do not need an account.</li>
-          <li>Come back here. The page continues by itself.</li>
+          <li>Download and install it with the settings it suggests.</li>
+          <li>Open it and accept the terms. You do not need an account.</li>
+          <li>Come back here.</li>
         </ol>
         <a className="button main" href="https://www.docker.com/products/docker-desktop/" target="_blank" rel="noreferrer">Get Docker Desktop</a>
       </section>
@@ -221,7 +226,7 @@ function SetupSteps({ setup, onBuild, onWake }: { setup: Setup; onBuild: () => v
     return (
       <section className="empty">
         <h2>Docker is not running</h2>
-        <p>Cloud-PC needs Docker Desktop to be open. If it shows a question, answer it there. The page continues by itself.</p>
+        <p>If Docker asks something, answer it there.</p>
         <button type="button" className="main" onClick={onWake}>Start Docker</button>
       </section>
     );
@@ -232,7 +237,7 @@ function SetupSteps({ setup, onBuild, onWake }: { setup: Setup; onBuild: () => v
       {setup.image === "building" ? (
         <>
           <progress value={setup.progress} max={1} aria-label="Setup progress" />
-          <p>{setup.step}. This happens only once and can take several minutes.</p>
+          <p>{setup.step}. This takes several minutes, but only once.</p>
         </>
       ) : setup.image === "failed" ? (
         <>
@@ -241,7 +246,7 @@ function SetupSteps({ setup, onBuild, onWake }: { setup: Setup; onBuild: () => v
         </>
       ) : (
         <>
-          <p>This downloads the Linux desktop that every PC starts from. It needs about 7 GB of space and several minutes, but only this one time.</p>
+          <p>This downloads about 7 GB and takes several minutes.</p>
           <button type="button" className="main" onClick={onBuild}>Set up Linux</button>
         </>
       )}

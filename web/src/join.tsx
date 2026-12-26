@@ -19,7 +19,7 @@ export function Join({ token, known, onJoined }: { token: string; known: boolean
       {problem ? <><h1>Link not valid</h1><p>{problem}</p></> : pc && (
         <form onSubmit={(e) => (e.preventDefault(), void join())}>
           <h1>Join {pc}</h1>
-          <p>You see the screen of the host first and can add your own there. Nothing is installed on your device.</p>
+          <p>Nothing is installed on your device.</p>
           {!known && <label>Your name<input autoFocus required maxLength={40} autoComplete="given-name" value={name} onChange={(e) => setName(e.target.value)} /></label>}
           <button type="submit" className="main" disabled={!!busy}>{busy ? "Joining" : "Join"}</button>
         </form>

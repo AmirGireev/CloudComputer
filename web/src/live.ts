@@ -1,6 +1,6 @@
 // Keeps the live connections to the host and shares the state with the page.
-import { useSyncExternalStore } from "react";
-import type { ToClient, ToServer } from "../../shared/protocol.ts";
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import type { Pc, ToClient, ToServer } from "../../shared/protocol.ts";
 
 export type State = Extract<ToClient, { t: "state" }>;
 type Listener = (message: ToClient) => void;
@@ -133,6 +133,15 @@ class Live extends Line {
 }
 
 export const live = new Live();
+
+// Goes back in by itself once a PC that was turned off or not shown can be seen again.
+export function useReturn(pc: Pc | undefined, lost: string, back: () => void) {
+  const ready = pc?.status === "on" && (pc.may.screens > 0 || pc.screens.length > 0), before = useRef(ready);
+  useEffect(() => {
+    if (ready && !before.current && lost) back();
+    before.current = ready;
+  }, [ready]);
+}
 
 export function useLive() {
   useSyncExternalStore(live.subscribe, live.snapshot);

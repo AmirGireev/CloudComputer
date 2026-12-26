@@ -3,16 +3,15 @@ import { ArrowLeft, Bot, ChevronDown, ChevronUp, FolderOpen, GitBranch, GitMerge
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { AskAi, StopAi } from "./ai.tsx";
 import { History } from "./history.tsx";
-import { live, useLive, type State } from "./live.ts";
+import { live, useLive, useReturn, type State } from "./live.ts";
 import { Merge } from "./merge.tsx";
-import { OwnPc } from "./ownpc.tsx";
+import { OwnHome, OwnPc } from "./ownpc.tsx";
 import { Files, Invite, NewBranch } from "./panels.tsx";
 import { Programs } from "./programs.tsx";
 import { Panel, Scene } from "./parts.tsx";
 import { PcSettings } from "./rules.tsx";
 import { FloatWindow, openWindow, Screens, useFloats, type Pulled } from "./screens.tsx";
 import { isPhone, Stage, type Target } from "./stage.tsx";
-import { useUploads, type Item } from "./uploads.tsx";
 
 type Open = "" | "invite" | "files" | "programs" | "branch" | "merge" | "history" | "screens" | "more" | "ai" | "rules" | "ownpc";
 
@@ -24,8 +23,9 @@ function firstScreen(state: State | null, id: string): Target {
 }
 
 export function Workspace(props: { id: string; go: (path: string) => void }) {
-  const { state } = useLive();
-  return state ? <Inside {...props} /> : <main className="home"><p className="quiet">Connecting to the host</p></main>;
+  const { state } = useLive(), pc = state?.pcs.find((p) => p.id === props.id);
+  if (!state) return <main className="home"><p className="quiet">Connecting</p></main>;
+  return pc?.own && state.people.find((p) => p.id === state.me)?.host ? <OwnHome pc={pc} go={props.go} /> : <Inside {...props} />;
 }
 
 function Inside({ id, go }: { id: string; go: (path: string) => void }) {
@@ -85,15 +85,20 @@ function Inside({ id, go }: { id: string; go: (path: string) => void }) {
     setTarget((now) => (now.part === part ? now : { ...now, part }));
     setLost("");
   }, []);
-  const uploads = useUploads(target.pc);
-  const onFiles = useCallback((items: Item[]) => void uploads.start("Desktop", items), [uploads.start]);
 
-  if (!state || !me) return <main className="home"><p className="quiet">Connecting to the host</p></main>;
-  if (!pc) return <Scene><h1>This PC is gone</h1><p>It was deleted, or you are not invited to it.</p><button type="button" className="main" onClick={() => go("/")}>Back to all PCs</button></Scene>;
+  const again = () => {
+    setLost("");
+    setAttempt(attempt + 1);
+  };
+  useReturn(pc, lost, again);
+
+  if (!state || !me) return null;
+  if (!pc) return <Scene><h1>This PC is gone</h1><p>It was deleted, or you are not invited.</p><button type="button" className="main" onClick={() => go("/")}>Back to all PCs</button></Scene>;
 
   const screen = pc.screens.find((s) => s.screen === at?.screen);
   const owner = state.people.find((p) => p.id === screen?.person);
   const locked = !pc.may.start && (pc.status === "off" || pc.status === "error");
+  const waiting = pc.status === "starting" || pc.status === "busy";
   const own = !screen || screen.person === me.id;
   const family = state.pcs.filter((p) => p.root === pc.root).sort((a, b) => a.createdAt - b.createdAt);
   const part = screen?.parts.find((p) => p.part === at?.part);
@@ -119,18 +124,19 @@ function Inside({ id, go }: { id: string; go: (path: string) => void }) {
   const lock = own && screen && (
     <label className="switch"><input type="checkbox" checked={part?.watchOnly === true} onChange={(e) => live.send({ t: "watchOnly", on: e.target.checked })} />Others can only watch</label>
   );
-  const mayBring = pc.may.copy || pc.createdBy === me.id;
+  const mayBring = pc.may.copy || pc.createdBy === me.id, mayScreen = !pc.own && pc.may.screens > 0;
+  const copy = !pc.own && pc.rules.copies > 0 && <Tool icon={<GitBranch />} text={phone ? "Copy" : "Try in a copy"} disabled={family.length > pc.rules.copies} title={family.length > pc.rules.copies ? "No more copies allowed" : undefined} onClick={() => setOpen("branch")} />;
   const tools = (
     <>
-      <Tool icon={<Bot />} text="Ask AI" onClick={() => setOpen("ai")} />
-      {pc.may.copy && <Tool icon={<GitBranch />} text="Try in a copy" onClick={() => setOpen("branch")} />}
+      {mayScreen && <Tool icon={<Bot />} text="Ask AI" onClick={() => setOpen("ai")} />}
+      {!phone && copy}
       {family.length > 1 && mayBring && <Tool icon={<GitMerge />} text="Merge" onClick={() => setOpen("merge")} />}
-      {mayBring && <Tool icon={<HistoryIcon />} text="History" onClick={() => setOpen("history")} />}
-      <Tool icon={<FolderOpen />} text="Files" onClick={() => setOpen("files")} />
+      {!pc.own && mayBring && <Tool icon={<HistoryIcon />} text="History" onClick={() => setOpen("history")} />}
+      {!pc.own && <Tool icon={<FolderOpen />} text="Files" onClick={() => setOpen("files")} />}
       {pc.may.programs && <Tool icon={<Package />} text="Add programs" onClick={() => setOpen("programs")} />}
       {pc.may.invite && <Tool icon={<UserPlus />} text="Invite" onClick={() => setOpen("invite")} />}
       {me.host && <Tool icon={<Settings />} text="Settings" onClick={() => setOpen("rules")} />}
-      <Sound volume={volume} onChange={setVolume} />
+      {!pc.own && <Sound volume={volume} onChange={setVolume} />}
     </>
   );
 
@@ -147,23 +153,23 @@ function Inside({ id, go }: { id: string; go: (path: string) => void }) {
           {pc.note && <span className="note" role="status"><span className="working" />{pc.note}</span>}
           {state.helper?.status === "working" && <StopAi helper={state.helper} />}
           {!phone && lock}
-          {!own && <button type="button" className="small" onClick={() => visit({ pc: pc.id, screen: null })}>{pc.screens.some((s) => s.person === me.id) ? "Back to my screen" : "Add my own screen"}</button>}
+          {!own && mayScreen && <button type="button" className="small" onClick={() => visit({ pc: pc.id, screen: null })}>{pc.screens.some((s) => s.person === me.id) ? "My screen" : "Add my screen"}</button>}
           </div>
         </div>
         {lost ? (
           <div className="stage"><div className="veil solid">
-            <p>{lost}</p>
-            {!locked && <button type="button" className="main" onClick={() => (setLost(""), setAttempt(attempt + 1))}>{pc.status === "on" ? "Open my screen" : "Turn it on"}</button>}
+            <p>{waiting ? pc.note || "Starting" : lost}</p>
+            {!locked && !waiting && <button type="button" className="main" onClick={again}>{pc.status !== "on" ? "Turn it on" : mayScreen ? "Open my screen" : "Try again"}</button>}
           </div></div>
-        ) : <Stage key={attempt} target={target} volume={volume} typing={typing} onTyping={setTyping} onAt={onAt} onLost={onLost} onFiles={onFiles} />}
+        ) : <Stage key={attempt} target={target} volume={volume} typing={typing} onTyping={setTyping} onAt={onAt} onLost={onLost} />}
       </div>
       <nav className="shelf" aria-label="Screens and tools">
         {phone ? (
           <>
             <Tool icon={<MonitorPlay />} text="Screens" onClick={() => setOpen("screens")} />
             <Tool icon={<Keyboard />} text="Keyboard" pressed={typing} onClick={() => setTyping(!typing)} />
-            <Tool icon={<FolderOpen />} text="Files" onClick={() => setOpen("files")} />
-            {(pc.parent ? mayBring : pc.may.copy) && <Tool icon={pc.parent ? <GitMerge /> : <GitBranch />} text={pc.parent ? "Merge" : "Copy"} onClick={() => setOpen(pc.parent ? "merge" : "branch")} />}
+            {!pc.own && <Tool icon={<FolderOpen />} text="Files" onClick={() => setOpen("files")} />}
+            {pc.parent ? mayBring && <Tool icon={<GitMerge />} text="Merge" onClick={() => setOpen("merge")} /> : copy}
             <Tool icon={<LayoutGrid />} text="More" onClick={() => setOpen("more")} />
           </>
         ) : (
@@ -174,9 +180,7 @@ function Inside({ id, go }: { id: string; go: (path: string) => void }) {
           </>
         )}
       </nav>
-      {uploads.progress !== null && <div className="sending" role="status"><span>Copying to the PC</span><progress value={uploads.progress} max={1} aria-label="Upload progress" /></div>}
-      {uploads.dialog}
-      {!phone && floats.map((float, level) => <FloatWindow key={float.key} float={float} level={level} onChange={change} onRaise={raise} onBig={(f) => (change(float.key, null), toBig(f))} onWindow={toWindow} onFiles={onFiles} />)}
+      {!phone && floats.map((float, level) => <FloatWindow key={float.key} float={float} level={level} onChange={change} onRaise={raise} onBig={(f) => (change(float.key, null), toBig(f))} onWindow={toWindow} />)}
       {open === "rules" && <PcSettings pc={pc} onClose={close} />}
       {open === "screens" && <Panel title="Screens" onClose={close}>{screens}{lock}</Panel>}
       {open === "more" && <Panel title="More" onClose={close}><div className="tool-list">{tools}</div></Panel>}
@@ -204,7 +208,7 @@ function Sound({ volume, onChange }: { volume: number; onChange: (volume: number
       if (e.newState !== "open") return;
       if (typeof AudioDecoder === "undefined") {
         e.preventDefault();
-        return live.toast("Sound needs a secure link or a newer browser.", "problem");
+        return live.toast("Sound needs an https link or a newer browser.", "problem");
       }
       const at = button.current!.getBoundingClientRect();
       e.currentTarget.style.left = `${Math.max(12, Math.min(innerWidth - 284, at.left + at.width / 2 - 136))}px`;
@@ -218,6 +222,6 @@ function Sound({ volume, onChange }: { volume: number; onChange: (volume: number
   </>);
 }
 
-function Tool({ icon, text, onClick, pressed }: { icon: React.ReactNode; text: string; onClick: () => void; pressed?: boolean }) {
-  return <button type="button" className="tool" aria-pressed={pressed} onClick={onClick}>{icon}<span>{text}</span></button>;
+function Tool({ icon, text, pressed, ...rest }: { icon: React.ReactNode; text: string; onClick: () => void; pressed?: boolean; disabled?: boolean; title?: string }) {
+  return <button type="button" className="tool" aria-pressed={pressed} {...rest}>{icon}<span>{text}</span></button>;
 }

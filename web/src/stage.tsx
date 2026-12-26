@@ -7,7 +7,7 @@ import { carryFrom, type Carried } from "./carry.ts";
 import { attachInput, KEYS, press, symOf, type View } from "./input.ts";
 import { live, useLive, type Line } from "./live.ts";
 import { bestCodec, Player } from "./player.ts";
-import { dropped, type Item } from "./uploads.tsx";
+import { dropped, uploads } from "./uploads.tsx";
 import { pairWindows } from "./windows.ts";
 
 export type Target = { pc: string; screen: number | null; part?: number | "new"; ask?: number };
@@ -22,13 +22,12 @@ interface Props {
   onTyping: (on: boolean) => void;
   onAt: (screen: number, part: number) => void;
   onLost: (reason: string) => void;
-  onFiles: (items: Item[]) => void;
 }
 
 const nameOf = ({ pc, screen, part }: Target) => `${pc}/${screen}/${part}`;
 const HOME: View = { zoom: 1, x: 0, y: 0 };
 
-export function Stage({ line = live, float = false, target, volume, typing, onTyping, onAt, onLost, onFiles }: Props) {
+export function Stage({ line = live, float = false, target, volume, typing, onTyping, onAt, onLost }: Props) {
   const { state } = useLive();
   const [connected, setConnected] = useState(line.connected);
   const [part, setPart] = useState(0);
@@ -51,6 +50,7 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
   const current = useRef(target);
   current.current = target;
 
+  const foreign = !!state?.pcs.find((p) => p.id === target.pc)?.screens.find((s) => s.screen === target.screen)?.own;
   const mine = target.screen === null || state?.pcs.find((p) => p.id === target.pc)?.screens.find((s) => s.screen === target.screen)?.person === state?.me;
 
   const setView = useCallback((next: View) => {
@@ -185,7 +185,7 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
       role="application"
       aria-label="Screen of the shared PC. Press Control, Alt and Home to leave it."
       onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes("Files")) return;
+        if (foreign || !e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = "copy";
         setDropping(true);
@@ -194,13 +194,13 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
       onDrop={(e) => {
         e.preventDefault();
         setDropping(false);
-        void dropped(e.dataTransfer).then(onFiles);
+        void uploads.add(target.pc, "Desktop", dropped(e.dataTransfer), true);
       }}
     >
       <div className="picture" data-own={mine} style={{ width: fit.width, height: fit.height, transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}>
         <canvas ref={canvas} width={1280} height={800} style={{ cursor }} />
         {pointers.map((p) => {
-          const person = people.find((x) => x.id === p.person);
+          const person = people.find((x) => x.id === p.person.replace(/^pc-/, ""));
           return person && (
             <div key={p.person} className="pointer" data-down={p.down} style={{ transform: `translate(${p.x * scale}px, ${p.y * scale}px)`, color: person.color }}>
               <svg width="20" height="22" viewBox="0 0 20 22" aria-hidden="true"><path d="M1.5 1.5v16l4.4-3.9 2.8 6.4 3.3-1.4-2.8-6.3h6z" fill="currentColor" stroke="#fff" strokeWidth="1.6" strokeLinejoin="round" /></svg>
@@ -210,7 +210,7 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
         })}
       </div>
       {waiting && <div className="veil" role="status"><span className="working" />{waiting}</div>}
-      {dropping && <div className="veil drop">Drop files or folders to put them on the PC's desktop</div>}
+      {dropping && <div className="veil drop">Drop to copy to the desktop</div>}
     </div>
     {typing && <PhoneKeys line={line} onClose={() => onTyping(false)} />}
   </>);

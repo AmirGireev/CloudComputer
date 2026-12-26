@@ -51,13 +51,13 @@ export function History({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   const same = changes && !changes.count && !changes.removes.length && !changes.installs.length;
   return (
     <Panel title="History" onClose={onClose} wide>
-      <p>{pc.name} saves itself every 5 minutes when something changed. Choose a moment to go back to. Going back can be undone, because the current state is saved first.</p>
+      <p>{pc.name} saves itself every 5 minutes. You can undo going back.</p>
       <form className="copy" onSubmit={(e) => (e.preventDefault(), void run("save", async () => {
         await api("POST", `pcs/${pc.id}/saves`, { label: name.trim() || "Saved by hand" });
         setName("");
         await load();
       }))}>
-        <input value={name} maxLength={40} placeholder="Name this moment, for example Before the exam" aria-label="Name for this moment" onChange={(e) => setName(e.target.value)} />
+        <input value={name} maxLength={40} placeholder="Name this moment" aria-label="Name for this moment" onChange={(e) => setName(e.target.value)} />
         <button type="submit" disabled={!!busy}><Save />{busy === "save" ? "Saving" : "Save now"}</button>
       </form>
       {problem && <p className="warn">{problem}</p>}
@@ -84,7 +84,7 @@ export function History({ pc, onClose }: { pc: Pc; onClose: () => void }) {
               </details>}
               {changes.removes.length > 0 && <p>Removes {plainPrograms(changes.removes)}.</p>}
               {changes.installs.length > 0 && <p>Installs {plainPrograms(changes.installs)} again.</p>}
-              <p className="quiet">This is for everyone on {pc.name}. Save open work first.</p>
+              <p className="quiet">This is for everyone here. Save open work first.</p>
             </>)}
             <button type="button" className="main" disabled={!changes || !!same || !!busy} onClick={() => void run("back", async () => {
               await goBack(pc, chosen);

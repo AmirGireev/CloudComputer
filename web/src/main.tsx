@@ -9,6 +9,7 @@ import { live } from "./live.ts";
 import { ShowingBar } from "./ownpc.tsx";
 import { Scene, Toasts } from "./parts.tsx";
 import "./styles.css";
+import { Copying } from "./uploads.tsx";
 import { OwnWindow } from "./window.tsx";
 import { Workspace } from "./workspace.tsx";
 
@@ -46,8 +47,8 @@ function App() {
       setPath(`/pc/${pc}`);
     }} />;
   }
-  if (area === "give") return <Scene><h1>A PC is waiting for you</h1><p>Copy the address of this page. Then open Cloud-PC on your own computer, choose "Take over a PC" and paste it there.</p></Scene>;
-  if (!known) return <Scene><h1>Cloud-PC</h1><p>Open the invitation link you were sent. If this is your own computer, start the Cloud-PC app.</p></Scene>;
+  if (area === "give") return <Scene><h1>A PC is waiting for you</h1><p>Copy this address. Then choose "Take over a PC" in your Cloud-PC app and paste it.</p></Scene>;
+  if (!known) return <Scene><h1>Cloud-PC</h1><p>Open your invitation link or start the Cloud-PC app.</p></Scene>;
   if (area === "screen" && value) return <OwnWindow id={value} who={who} part={Number(part)} />;
   return area === "pc" && value ? <Workspace id={value} go={go} /> : <Home go={go} />;
 }
@@ -59,4 +60,4 @@ for (const type of ["dragover", "drop"] as const) {
     if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
   });
 }
-createRoot(document.getElementById("root")!).render(<><App /><ShowingBar /><Toasts /></>);
+createRoot(document.getElementById("root")!).render(<><App /><ShowingBar /><Copying /><Toasts /></>);
