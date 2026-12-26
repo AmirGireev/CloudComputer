@@ -13,7 +13,7 @@ import { NETWORK, protectNetwork } from "./setup.ts";
 import { secret, shortId, type Store, type StoredPc } from "./store.ts";
 
 const SHARED = /^[ACD] (\/home\/pc|\/usr\/local|\/opt|\/srv)\//;
-const AGENT_VERSION = 9, QUIET = 90_000;
+const AGENT_VERSION = 10, QUIET = 90_000;
 const EXPORT_SKIP = [".cache", ".mozilla", ".config/mozilla", ".config/google-chrome", ".config/accounts", ".config/Code", ".local/share/Trash", ".config/pulse"];
 
 interface Live {
@@ -171,6 +171,7 @@ export class Pcs {
       agent = await Agent.open(await port(), pc.token, 45_000);
     }
     if (pc.card) await this.tellCard(pc, agent);
+    await this.tellQuality(pc, agent);
     await this.learnWall(pc, agent);
     return agent;
   }
@@ -256,6 +257,10 @@ export class Pcs {
   private async tellCard(pc: StoredPc, agent: Agent) {
     const { card, cardPicture } = this.store.rules(pc);
     await agent.call({ op: "card", programs: card, picture: cardPicture }, 60_000).catch((problem) => console.error("the graphics card is not used:", problem.message));
+  }
+
+  private async tellQuality(pc: StoredPc, agent: Agent) {
+    await agent.call({ op: "quality", name: this.store.rules(pc).quality });
   }
 
   quiet(id: string): Promise<Agent> {
@@ -345,6 +350,7 @@ export class Pcs {
     await Promise.all([...this.live].filter(([id, l]) => l.agent && this.get(id).root === root).map(async ([id, l]) => {
       await this.limit(id, true);
       if (this.get(id).card) await this.tellCard(this.get(id), l.agent!);
+      await this.tellQuality(this.get(id), l.agent!);
     }));
   }
 

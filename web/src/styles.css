@@ -69,7 +69,7 @@ progress { width: 100%; height: .6rem; accent-color: var(--action); }
 .card form { display: grid; gap: 1.1rem; width: 100%; }
 .own-home { display: grid; gap: 1.1rem; padding: clamp(1rem, 2.4vw, 1.8rem); border-radius: 22px; background: var(--panel); }
 .own-home h2, .pc:not(.copy-of) .about h2 { font-size: clamp(1.5rem, 3vw, 2.1rem); letter-spacing: -.02em; }
-.own-home section { display: grid; gap: .6rem; }
+.own-home :is(section, fieldset) { display: grid; gap: .6rem; }
 .instead { align-self: center; }
 .scene { display: grid; min-height: 100%; padding: 1rem; }
 

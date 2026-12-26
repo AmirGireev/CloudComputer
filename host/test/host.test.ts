@@ -87,6 +87,10 @@ test("settings belong to one PC and only the host changes them", async () => {
   assert.equal((await call("PATCH", "/api/pcs/copy/rules", cookie, { people: 3, screens: 2, memoryGb: 4 })).status, 200);
   assert.deepEqual([store.rules(one!).people, store.rules(copy!).screens, store.rules(one!).memoryGb], [3, 2, 4]);
   assert.deepEqual([store.rules(two!).people, store.rules(two!).screens], [8, 4]);
+  assert.equal(store.rules(copy!).quality, "normal");
+  await call("PATCH", "/api/pcs/one/rules", cookie, { quality: "low" });
+  await call("PATCH", "/api/pcs/one/rules", cookie, { quality: "best" });
+  assert.equal(store.rules(copy!).quality, "low");
   assert.equal((await call("POST", "/api/pcs/one/on", guest)).status, 403);
   assert.equal((await call("GET", "/api/pcs/one/files", guest)).status, 403);
   assert.equal((await call("PATCH", "/api/pcs/one/rules", cookie, { starts: [id] })).status, 200);

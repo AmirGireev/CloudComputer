@@ -5,9 +5,9 @@ import type { Pc } from "../../shared/protocol.ts";
 import { Backdrop } from "./backdrop.tsx";
 import { live, useLive } from "./live.ts";
 import { Invite } from "./panels.tsx";
-import { Panel, useTask } from "./parts.tsx";
+import { Panel, QualityChoice, useTask } from "./parts.tsx";
 import { PcSettings } from "./rules.tsx";
-import { bridge, canShow, share, useShare, type Source } from "./share.ts";
+import { bridge, canShow, share, useQuality, useShare, type Source } from "./share.ts";
 
 const shownBy = (pc: Pc | undefined, person: string) => pc?.screens.find((screen) => screen.person === `pc-${person}`)?.own;
 
@@ -45,6 +45,10 @@ export function OwnHome({ pc, go }: { pc: Pc; go: (path: string) => void }) {
   );
 }
 
+function OwnQuality() {
+  return <QualityChoice value={useQuality()} texts={{ low: "Smaller, 30 FPS", normal: "Full HD, 30 FPS", high: "Full HD, 60 FPS" }} onChange={(quality) => void share.setQuality(quality)} />;
+}
+
 function Choose({ pc, onShown }: { pc: Pc; onShown?: () => void }) {
   const [sources, setSources] = useState<Source[] | null>(null);
   const { busy, run } = useTask();
@@ -67,11 +71,13 @@ function Choose({ pc, onShown }: { pc: Pc; onShown?: () => void }) {
   if (!bridge) {
     return (<>
       <p>Others can watch. To let them control it, use the Cloud-PC app.</p>
+      <OwnQuality />
       <footer><button type="button" className="main" data-first disabled={!!busy} onClick={() => void show()}><Monitor />Choose what to show</button></footer>
     </>);
   }
   return (<>
     <p>Others can watch. You decide who may control it.</p>
+    <OwnQuality />
     {!sources && <p className="quiet"><span className="working" /> Looking for your windows</p>}
     {sources && list("Whole screen", sources.filter((source) => source.whole))}
     {sources && list("One window", sources.filter((source) => !source.whole))}
@@ -95,6 +101,7 @@ function Showing({ pc, onStop }: { pc: Pc; onStop?: () => void }) {
         <p className="quiet">{others.length ? "They can open your files and programs, so only allow people you trust." : "Nobody else is here right now."}</p>
       </fieldset>
     ) : <p className="quiet">Others can only watch.</p>}
+    <OwnQuality />
     <footer><button type="button" className="danger" data-first onClick={() => (share.stop(), onStop?.())}>Stop showing</button></footer>
   </>);
 }

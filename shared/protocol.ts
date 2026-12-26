@@ -1,6 +1,7 @@
 // Describes everything the browser and the host say to each other.
 export const PACKET = { h264: 1, jpeg: 2, audio: 3, thumb: 4 } as const;
 export type Codec = "h264" | "jpeg";
+export type Quality = "low" | "normal" | "high";
 export type PcStatus = "off" | "starting" | "on" | "busy" | "error";
 
 export interface Person {
@@ -46,6 +47,7 @@ export interface Rules {
   cpus: number;
   card: boolean;
   cardPicture: boolean;
+  quality: Quality;
   copies: number;
   start: boolean;
   programs: boolean;

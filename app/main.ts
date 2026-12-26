@@ -118,7 +118,7 @@ function answerPage() {
         const mouse = ownMouse(), text = JSON.stringify(mouse);
         if (mouse && text !== last && !event.sender.isDestroyed()) event.sender.send("mouse", mouse);
         last = text;
-      }, 33);
+      }, 16);
     } else {
       aim({});
       hidePointers();

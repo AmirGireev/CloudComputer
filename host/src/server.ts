@@ -186,6 +186,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     const next: Partial<Rules> = { ...before };
     for (const name of Object.keys(limits) as (keyof typeof limits)[]) if (body[name] !== undefined) next[name] = numberFrom(body[name], limits[name][0], limits[name][1]);
     for (const name of ["start", "programs", "invite", "card", "cardPicture"] as const) if (typeof body[name] === "boolean") next[name] = body[name];
+    if (["low", "normal", "high"].includes(body.quality)) next.quality = body.quality;
     return next;
   }
 

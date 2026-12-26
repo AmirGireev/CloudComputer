@@ -1,6 +1,6 @@
 // Shows the own computer, or one window of it, to the others on a PC.
 import { useSyncExternalStore } from "react";
-import { PACKET, type Codec, type Pointer, type Steer, type ToClient } from "../../shared/protocol.ts";
+import { PACKET, type Codec, type Pointer, type Quality, type Steer, type ToClient } from "../../shared/protocol.ts";
 import { Line, live, Watched } from "./live.ts";
 
 export interface Source {
@@ -33,7 +33,13 @@ type FrameReader = { read(): Promise<{ value?: VideoFrame; done: boolean }>; can
 export const bridge = (window as { cloudpc?: AppBridge }).cloudpc;
 export const canShow = () => typeof navigator.mediaDevices?.getDisplayMedia === "function" && typeof VideoEncoder !== "undefined";
 
-const MOST = { width: 1920, height: 1200 }, CROWDED = 700_000;
+const LEVELS = {
+  low: { width: 1280, height: 800, fps: 30, bitrate: 2_500_000, codec: "avc1.42E02A" },
+  normal: { width: 1920, height: 1200, fps: 30, bitrate: 6_000_000, codec: "avc1.42E02A" },
+  high: { width: 1920, height: 1200, fps: 60, bitrate: 12_000_000, codec: "avc1.42E033" },
+};
+const CROWDED = 700_000;
+const wishes = ({ width, height, fps }: (typeof LEVELS)[Quality]) => ({ width: { max: width }, height: { max: height }, frameRate: { max: fps } });
 const even = (value: number) => Math.max(2, Math.round(value / 2) * 2);
 
 function framesOf(track: MediaStreamTrack): FrameReader {
@@ -54,6 +60,7 @@ function framesOf(track: MediaStreamTrack): FrameReader {
 
 class Share extends Watched {
   active: { pc: string; title: string; whole: boolean; steer: boolean } | null = null;
+  quality: Quality = (["low", "high"] as const).find((name) => name === localStorage.getItem("quality")) ?? "normal";
   private line: Line | null = null;
   private track: MediaStreamTrack | null = null;
   private encoder: VideoEncoder | null = null;
@@ -66,7 +73,7 @@ class Share extends Watched {
 
   async start(pc: string, source?: Source) {
     if (source) await bridge!.choose(source.id);
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: { width: { max: MOST.width }, height: { max: MOST.height }, frameRate: { max: 30 }, ...(source && { cursor: "never" }) }, audio: false });
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: { ...wishes(LEVELS[this.quality]), ...(source && { cursor: "never" }) }, audio: false });
     this.stop();
     const track = stream.getVideoTracks()[0]!, frames = framesOf(track);
     const first = await frames.read();
@@ -86,6 +93,17 @@ class Share extends Watched {
     bridge?.showing(true);
     this.notify();
     void this.run(track, frames);
+  }
+
+  async setQuality(quality: Quality) {
+    this.quality = quality;
+    localStorage.setItem("quality", quality);
+    this.notify();
+    await this.track?.applyConstraints(wishes(LEVELS[quality])).catch(() => {});
+    if (!this.last) return;
+    this.size = { width: 0, height: 0 };
+    this.measure(this.last);
+    this.encode(this.last);
   }
 
   private hear(line: Line, message: ToClient) {
@@ -119,7 +137,7 @@ class Share extends Watched {
   }
 
   private measure(frame: VideoFrame) {
-    const scale = Math.min(1, MOST.width / frame.displayWidth, MOST.height / frame.displayHeight);
+    const most = LEVELS[this.quality], scale = Math.min(1, most.width / frame.displayWidth, most.height / frame.displayHeight);
     const width = even(frame.displayWidth * scale), height = even(frame.displayHeight * scale);
     if (width === this.size.width && height === this.size.height) return;
     this.size = { width, height };
@@ -151,7 +169,8 @@ class Share extends Watched {
         },
         error: () => (this.encoder = null),
       });
-      this.encoder.configure({ codec: "avc1.42E02A", ...this.size, bitrate: 6_000_000, framerate: 30, latencyMode: "realtime", avc: { format: "annexb" } });
+      const { codec, bitrate, fps } = LEVELS[this.quality];
+      this.encoder.configure({ codec, ...this.size, bitrate, framerate: fps, latencyMode: "realtime", avc: { format: "annexb" } });
       this.needsKey = true;
     }
     if (this.encoder.encodeQueueSize > 2 || this.line.waiting() > CROWDED) return;
@@ -207,4 +226,5 @@ class Share extends Watched {
 export const share = new Share();
 bridge?.onStop(() => share.stop());
 bridge?.onMouse((at) => share.mouse(at));
+export const useQuality = () => useSyncExternalStore(share.subscribe, () => share.quality);
 export const useShare = () => useSyncExternalStore(share.subscribe, share.snapshot);

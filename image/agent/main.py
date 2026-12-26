@@ -24,7 +24,7 @@ from screen import HOME, RUN, UID, Screen
 TOKEN = os.environ["CLOUDPC_TOKEN"]
 NAME = os.environ["CLOUDPC_ID"]
 MAX_SCREENS = 8
-VERSION = 9
+VERSION = 10
 SAVE_EVERY = int(os.environ.get("CLOUDPC_SAVE_EVERY", "300"))
 NO_QUESTIONS = """<?xml version="1.0" encoding="UTF-8"?>
 <channel name="displays" version="1.0">
@@ -96,6 +96,11 @@ class Agent:
             known = await work(card.use, m["programs"], m["picture"])
             media.pace.card = card.state["picture"]
             return known
+        if op == "quality":
+            if media.quality.use(m["name"]):
+                for screen in self.screens.values():
+                    screen.renew()
+            return
         if op == "wall":
             walls.use(m["name"])
             return await work(walls.shown)

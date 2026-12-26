@@ -409,6 +409,10 @@ class Screen:
         self.stream([], part)
         self.stream(codecs, part)
 
+    def renew(self):
+        for part in {number for number, _ in self.streams}:
+            self._again(part)
+
     def listen(self, on):
         if on and self.has_sound and not self.audio:
             self.audio = AudioStream(PULSE, f"screen{self.number}.monitor", lambda data, key: self._packet(wire.AUDIO, data, key))

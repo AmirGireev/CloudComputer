@@ -1,7 +1,7 @@
 // Holds the small building blocks that several pages use.
 import { X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { Person } from "../../shared/protocol.ts";
+import type { Person, Quality } from "../../shared/protocol.ts";
 import { errorText } from "./api.ts";
 import { live, useLive } from "./live.ts";
 import { Backdrop } from "./backdrop.tsx";
@@ -56,6 +56,19 @@ export function Toasts() {
         </div>
       ))}
     </div>
+  );
+}
+
+export function QualityChoice({ value, texts, onChange }: { value: Quality; texts: Record<Quality, string>; onChange: (value: Quality) => void }) {
+  return (
+    <fieldset>
+      <legend>Picture quality</legend>
+      <div className="choice" role="radiogroup" aria-label="Picture quality">
+        {(["low", "normal", "high"] as const).map((name) => (
+          <label key={name} data-chosen={value === name}><input type="radio" name="quality" checked={value === name} onChange={() => onChange(name)} /><span>{name[0]!.toUpperCase() + name.slice(1)}<small>{texts[name]}</small></span></label>
+        ))}
+      </div>
+    </fieldset>
   );
 }
 

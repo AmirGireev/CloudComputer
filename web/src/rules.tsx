@@ -4,7 +4,8 @@ import { useState, type ReactNode } from "react";
 import type { HostSettings, Pc, Person, Rules } from "../../shared/protocol.ts";
 import { api } from "./api.ts";
 import { live, useLive } from "./live.ts";
-import { Face, Panel, useTask } from "./parts.tsx";
+import { useNews } from "./news.tsx";
+import { Face, Panel, QualityChoice, useTask } from "./parts.tsx";
 
 interface SliderProps {
   title: string;
@@ -41,6 +42,7 @@ export function RuleFields({ rules, own, onChange }: { rules: Rules; own: boolea
       <Slider title="Copies" value={rules.copies} low={0} high={8} unit={some("copy", "copies")} onChange={set("copies")} />
       <Slider title="Memory" about={most.memoryGb ? `All PCs share ${most.memoryGb} GB.` : undefined} value={rules.memoryGb} low={2} high={most.memoryGb || 16} unit={(n) => `${n} GB`} onChange={set("memoryGb")} />
       <Slider title="Processor" value={rules.cpus} low={1} high={most.cpus || 16} unit={some("core", "cores")} onChange={set("cpus")} />
+      <QualityChoice value={rules.quality} texts={{ low: "Smaller, 30 FPS", normal: "Up to 60 FPS", high: "Sharper, up to 60 FPS" }} onChange={set("quality")} />
       {card.name && (
         <fieldset>
           <legend>{card.name}</legend>
@@ -118,12 +120,14 @@ export function PcSettings({ pc, onClose }: { pc: Pc; onClose: () => void }) {
 export function AppSettings({ settings, onClose }: { settings: HostSettings; onClose: () => void }) {
   const [running, setRunning] = useState(settings.running);
   const [autostart, setAutostart] = useState(settings.autostart);
+  const news = useNews();
   const { busy, run } = useTask();
   return (
     <Panel title="Settings" onClose={onClose}>
       <form onSubmit={(e) => (e.preventDefault(), void run("save", () => api("PATCH", "settings", { running, autostart })).then((ok) => ok && onClose()))}>
         <Slider title="PCs that run at the same time" about="Copies count too." value={running} low={1} high={8} onChange={setRunning} />
         {settings.canAutostart && <Switch on={autostart} onChange={setAutostart}>Start Cloud-PC with Windows</Switch>}
+        {news && <p className="quiet">Version {news.current}</p>}
         <footer><button type="submit" className="main" disabled={!!busy}>Save settings</button></footer>
       </form>
     </Panel>

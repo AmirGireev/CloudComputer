@@ -27,20 +27,51 @@ def survive(*_):
 
 
 ctypes.CDLL("libX11.so.6").XSetErrorHandler(survive)
-FPS = 60
-CARD = "nvh264enc preset=p3 tune=ultra-low-latency zerolatency=true rc-mode=vbr const-quality=23 max-bitrate={bitrate} gop-size=-1 bframes=0 repeat-sequence-header=true ! video/x-h264,profile=constrained-baseline,stream-format=byte-stream,alignment=au"
+MOST, FPS = 1280, 60
+CARD = "nvh264enc preset=p3 tune=ultra-low-latency zerolatency=true rc-mode=vbr const-quality={card} max-bitrate={bitrate} gop-size=-1 bframes=0 repeat-sequence-header=true ! video/x-h264,profile=constrained-baseline,stream-format=byte-stream,alignment=au"
 PIXELS = ctypes.CDLL("libgstreamer-1.0.so.0")
 for call in (PIXELS.gst_buffer_memcmp, PIXELS.gst_buffer_extract):
     call.argtypes = (ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t)
 ENCODERS = {
     "h264": (
         "videoconvert n-threads=2 ! video/x-raw,format=I420,colorimetry=bt709"
-        " ! x264enc tune=zerolatency speed-preset=superfast pass=qual quantizer=21 bitrate={bitrate}"
+        " ! x264enc tune=zerolatency speed-preset=superfast pass=qual quantizer={quantizer} bitrate={bitrate}"
         " vbv-buf-capacity=500 key-int-max=3600 bframes=0 threads=3"
         " ! video/x-h264,profile=constrained-baseline,stream-format=byte-stream,alignment=au"
     ),
     "jpeg": "videorate drop-only=true ! video/x-raw,framerate=15/1 ! videoconvert ! video/x-raw,format=I420,colorimetry=1:4:0:0 ! jpegenc quality=72",
 }
+
+
+class Quality:
+    """Holds how sharp the pictures are and how much of the line they may use."""
+
+    LEVELS = {
+        "low": {"quantizer": 26, "card": 28, "bitrate": 2500},
+        "normal": {"quantizer": 21, "card": 23, "bitrate": 8000},
+        "high": {"quantizer": 16, "card": 18, "bitrate": 20000},
+    }
+
+    def __init__(self):
+        self.name = "normal"
+
+    def use(self, name):
+        changed, self.name = name != self.name, name if name in self.LEVELS else "normal"
+        return changed
+
+    @property
+    def level(self):
+        return self.LEVELS[self.name]
+
+    def shape(self, width, height):
+        """Gives the size and the pictures a second that are sent."""
+        if self.name != "low":
+            return width, height, FPS
+        scale = min(1, MOST / max(width, height))
+        return max(2, round(width * scale / 2) * 2), max(2, round(height * scale / 2) * 2), FPS // 2
+
+
+quality = Quality()
 
 
 def cores():
@@ -104,12 +135,14 @@ class VideoStream(Pipeline):
     def __init__(self, display, codec, on_packet, region, on_broken):
         left, top, width, height = region
         self.last, self.repeat, self.turn = None, 3, 0
-        self.card, self.pixels, self.on_broken = codec == "h264" and pace.card, width * height, on_broken
+        wide, high, self.fps = quality.shape(width, height)
+        self.card, self.pixels, self.on_broken = codec == "h264" and pace.card, wide * high * self.fps // FPS, on_broken
+        smaller = f"videoscale ! video/x-raw,width={wide},height={high} ! " if (wide, high) != (width, height) else ""
         encoder = CARD if self.card else ENCODERS[codec]
         super().__init__(
-            f"ximagesrc name=source display-name={display} use-damage=false show-pointer=false startx={left} starty={top} endx={left + width - 1} endy={top + height - 1} ! video/x-raw,framerate={FPS}/1"
+            f"ximagesrc name=source display-name={display} use-damage=false show-pointer=false startx={left} starty={top} endx={left + width - 1} endy={top + height - 1} ! video/x-raw,framerate={self.fps}/1"
             f" ! identity name=gate ! queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream"
-            f" ! {encoder.format(bitrate=8000)} ! appsink name=out sync=false emit-signals=true max-buffers=8",
+            f" ! {smaller}{encoder.format(**quality.level)} ! appsink name=out sync=false emit-signals=true max-buffers=8",
             on_packet,
         )
         self.source = self.pipeline.get_by_name("source").get_static_pad("src")
@@ -152,7 +185,7 @@ class VideoStream(Pipeline):
 
     def wanted(self, buffer):
         self.turn += 1
-        if pace.half and self.turn % 2:
+        if pace.half and self.fps == FPS and self.turn % 2:
             return False
         # Works on the pixels directly, so other screens do not have to wait for the comparison.
         size, pixels = buffer.get_size(), hash(buffer)

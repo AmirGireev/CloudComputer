@@ -65,7 +65,7 @@ export class Rooms implements Desk {
       for (const client of this.clients) if (client.at?.pc === id) this.lose(client, "This PC was turned off.");
       this.changed();
     };
-    setInterval(() => this.sendPointers(), 33).unref();
+    setInterval(() => this.sendPointers(), 16).unref();
     setInterval(() => void this.sendThumbs(), 4000).unref();
     setInterval(() => this.checkAlive(), 15_000).unref();
   }

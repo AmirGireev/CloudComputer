@@ -131,7 +131,7 @@ export class Store {
 
   rules(pc?: StoredPc): Rules {
     const own = pc && this.state.pcs[pc.root]?.rules;
-    return { people: MOST_PEOPLE, screens: MOST_SCREENS, memoryGb: config.memoryGb, cpus: config.cpus, card: false, cardPicture: false, copies: 5, start: false, programs: true, invite: true, ...own, ...(pc?.own && { copies: 0, start: false, programs: false }) };
+    return { people: MOST_PEOPLE, screens: MOST_SCREENS, memoryGb: config.memoryGb, cpus: config.cpus, card: false, cardPicture: false, quality: "normal", copies: 5, start: false, programs: true, invite: true, ...own, ...(pc?.own && { copies: 0, start: false, programs: false }) };
   }
 
   addPerson(name: string, host: boolean, root?: string) {
