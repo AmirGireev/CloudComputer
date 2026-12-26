@@ -12,6 +12,7 @@
       "gfx.webrender.software": { "Value": true, "Status": "default" },
       "datareporting.policy.dataSubmissionPolicyBypassNotification": { "Value": true, "Status": "locked" },
       "browser.aboutwelcome.enabled": { "Value": false, "Status": "default" },
+      "browser.cache.disk.enable": { "Value": false, "Status": "default" },
       "general.smoothScroll": { "Value": false, "Status": "default" },
       "browser.tabs.inTitlebar": { "Value": 0, "Status": "default" }
     }
