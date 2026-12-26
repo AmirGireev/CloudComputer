@@ -80,12 +80,12 @@ progress { width: 100%; height: .6rem; accent-color: var(--action); }
 .copy-of .glass { border-width: .4rem; border-radius: 11px; }
 .glass:hover:not(:disabled) { border-color: #1b1222; filter: brightness(1.06); }
 .glass img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top left; }
-.pc[data-status="off"] .glass, .pc[data-status="error"] .glass { filter: saturate(.5) brightness(.55); }
+.pc[data-status="off"] .glass, .pc[data-status="error"] .glass { filter: brightness(.7); }
 .about { display: grid; gap: .5rem; min-width: 0; }
 .about h2 { font-size: 1.05rem; overflow-wrap: anywhere; }
 .faces { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; }
 .faces span:last-child { margin-left: .3rem; }
-.acts { display: flex; align-items: center; gap: .2rem; margin-top: .3rem; }
+.acts { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem; margin-top: .3rem; }
 .acts button:first-child { margin-right: .4rem; padding: .35rem 1.4rem; }
 .face { display: inline-grid; place-items: center; width: 1.7rem; height: 1.7rem; border-radius: 50%; color: #fff; font-size: .85rem; font-weight: 700; flex: none; }
 .face[data-online="false"] { opacity: .45; }
@@ -118,10 +118,10 @@ progress { width: 100%; height: .6rem; accent-color: var(--action); }
 .veil.drop::before { content: ""; position: absolute; inset: 1rem; border: 2px dashed rgb(246 238 243 / .6); border-radius: 12px; }
 
 .shelf { position: relative; display: flex; align-items: center; gap: 1rem; padding: .5rem .6rem; min-width: 0; }
-.fold { position: absolute; z-index: 2; left: 50%; top: 0; width: 3.6rem; min-height: 1.1rem; height: 1.1rem; padding: 0; translate: -50% -55%; border-radius: 1rem; color: var(--muted); }
+.fold { position: absolute; z-index: 2; left: 50%; top: 0; width: 3.6rem; min-height: 1.1rem; height: 1.1rem; padding: 0; translate: -50% -10%; border-radius: 1rem; color: var(--muted); }
 .fold svg { width: 1rem; height: 1rem; }
-.workspace[data-folded="true"] .shelf { height: .7rem; padding: 0; }
-.workspace[data-folded="true"] .fold { translate: -50% -45%; }
+.workspace[data-folded="true"] .shelf { height: 1.2rem; padding: 0; }
+.workspace[data-folded="true"] .fold { translate: -50% 0; }
 .rail { position: relative; display: flex; flex: 1; min-width: 0; }
 .lanes { display: flex; flex: 1; gap: 2.2rem; min-width: 0; overflow-x: auto; margin-top: -.5rem; padding: .7rem .45rem .45rem; scrollbar-width: none; }
 .rail[data-left="true"] .lanes { mask-image: linear-gradient(90deg, transparent 1.6rem, #000 4.4rem); }
@@ -265,11 +265,15 @@ summary { cursor: pointer; font-weight: 600; }
 @media (max-width: 700px) { .moments { grid-template-columns: minmax(0, 1fr); } .moment-list { max-height: 34dvh; } }
 .tool-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: .3rem; }
 
-.sending { position: fixed; z-index: 9; left: 50%; bottom: 6.5rem; translate: -50% 0; display: grid; gap: .8rem; width: min(22rem, calc(100vw - 2rem)); padding: .7rem 1rem .9rem; border-radius: 10px; background: var(--panel); box-shadow: 0 6px 24px rgb(0 0 0 / .3); }
+.sending { position: fixed; z-index: 9; left: 1rem; bottom: 6.5rem; display: grid; gap: .8rem; width: min(17rem, calc(100vw - 2rem)); padding: 0 .9rem .9rem; border-radius: 10px; background: var(--panel); box-shadow: 0 6px 24px rgb(0 0 0 / .3); }
 .sending > div { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.sending[data-folded="true"] { width: 11rem; padding-bottom: 0; }
+.sending > button { display: flex; align-items: center; gap: .6rem; min-height: 2.4rem; margin: 0 -.9rem -.4rem; padding: 0 .9rem; border: 0; border-radius: 10px; background: none; text-align: left; }
+.sending[data-folded="true"] > button { margin-bottom: 0; }
+.sending b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .sending span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.toasts { position: fixed; z-index: 10; left: 50%; bottom: 7.5rem; translate: -50% 0; display: grid; gap: .5rem; width: max-content; max-width: calc(100vw - 1.5rem); }
+.toasts { position: fixed; z-index: 10; left: 50%; bottom: 10rem; translate: -50% 0; display: grid; gap: .5rem; width: max-content; max-width: calc(100vw - 1.5rem); }
 .toast { display: flex; align-items: center; gap: .8rem; padding: .35rem .4rem .35rem 1rem; border-radius: 8px; background: #2f1f36; color: #fff; box-shadow: 0 6px 24px rgb(0 0 0 / .3); overflow-wrap: anywhere; }
 .toast[data-tone="problem"] { background: #8c1d18; }
 .toast button { background: none; color: inherit; border-color: rgb(255 255 255 / .45); }

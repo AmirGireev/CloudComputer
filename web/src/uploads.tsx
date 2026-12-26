@@ -1,5 +1,6 @@
 // Asks before files are copied to a PC, copies them and lets everyone go on working or cancel meanwhile.
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { ChevronDown, ChevronUp } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { freeName } from "../../shared/names.ts";
 import type { FileList } from "../../shared/protocol.ts";
 import { api, errorText } from "./api.ts";
@@ -100,13 +101,16 @@ export const uploads = new Uploads();
 
 export function Copying() {
   const jobs = useSyncExternalStore(uploads.subscribe, uploads.snapshot);
+  const [folded, setFolded] = useState(false);
   const asking = jobs.find((job) => job.asks), moving = jobs.filter((job) => job.part !== null);
+  const all = moving.reduce((sum, { part }) => sum + part!, 0) / moving.length;
   return (<>
     {asking && <Question key={asking.id} job={asking} />}
     {moving.length > 0 && (
-      <div className="sending" role="status">
-        {moving.map(({ id, names, part, stop }) => (
-          <div key={id}><span>Copying {nameOf(names)}</span><button type="button" className="small" onClick={() => stop.abort()}>Cancel</button><progress value={part!} max={1} aria-label="Progress" /></div>
+      <div className="sending" role="status" data-folded={folded}>
+        <button type="button" aria-expanded={!folded} onClick={() => setFolded(!folded)}><span>Copying</span><b>{Math.floor(all * 100)}%</b>{folded ? <ChevronUp /> : <ChevronDown />}</button>
+        {!folded && moving.map(({ id, names, part, stop }) => (
+          <div key={id}><span>{nameOf(names)}</span><button type="button" className="small" onClick={() => stop.abort()}>Cancel</button><progress value={part!} max={1} aria-label="Progress" /></div>
         ))}
       </div>
     )}
