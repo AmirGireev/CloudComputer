@@ -1,7 +1,7 @@
 // Shows the own computer, or one window of it, to the others on a PC.
 import { useSyncExternalStore } from "react";
 import { PACKET, type Codec, type Pointer, type Steer, type ToClient } from "../../shared/protocol.ts";
-import { Line, live } from "./live.ts";
+import { Line, live, Watched } from "./live.ts";
 
 export interface Source {
   id: string;
@@ -44,7 +44,7 @@ function framesOf(track: MediaStreamTrack): FrameReader {
   };
 }
 
-class Share {
+class Share extends Watched {
   active: { pc: string; title: string; whole: boolean; steer: boolean } | null = null;
   private line: Line | null = null;
   private track: MediaStreamTrack | null = null;
@@ -55,7 +55,6 @@ class Share {
   private needsKey = true;
   private changed = false;
   private timers: number[] = [];
-  private watchers = new Set<() => void>();
 
   async start(pc: string, source?: Source) {
     if (source) await bridge!.choose(source.id);
@@ -63,14 +62,13 @@ class Share {
     this.stop();
     const track = stream.getVideoTracks()[0]!, frames = framesOf(track);
     const first = await frames.read();
-    if (!first.value) return;
+    if (!first.value) return track.stop();
     this.track = track;
     const whole = source ? source.whole : track.getSettings().displaySurface === "monitor";
     this.active = { pc, title: source?.name ?? (whole ? "Whole screen" : "One window"), whole, steer: !!source };
     track.addEventListener("ended", () => this.track === track && this.stop());
     const line = new Line();
     this.line = line;
-    this.measure(first.value);
     line.listen((message) => this.hear(line, message));
     line.onOpen = () => this.active && line.send({ t: "share", pc, title: this.active.title, ...this.size, steer: this.active.steer });
     line.start();
@@ -94,8 +92,7 @@ class Share {
         const { name, color } = live.state?.people.find((known) => known.id === person) ?? {};
         return name && color ? [{ id: person, name, color, x: x / this.size.width, y: y / this.size.height }] : [];
       }));
-    }
-    else if (message.t === "lost" && this.line === line) {
+    } else if (message.t === "lost" && this.line === line) {
       live.toast(message.reason);
       this.stop();
     }
@@ -195,15 +192,6 @@ class Share {
     bridge?.showing(false);
     this.notify();
   }
-
-  private notify() {
-    for (const watcher of this.watchers) watcher();
-  }
-
-  subscribe = (watcher: () => void) => {
-    this.watchers.add(watcher);
-    return () => void this.watchers.delete(watcher);
-  };
 
   snapshot = () => this.active;
 }

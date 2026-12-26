@@ -6,7 +6,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
     response = await fetch(`/api/${path}`, {
       method,
       headers: body === undefined || raw ? {} : { "Content-Type": "application/json" },
-      body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
+      body: raw ? body : JSON.stringify(body),
     });
   } catch {
     throw new Error("The host computer cannot be reached. Check that Cloud-PC is still running there.");

@@ -202,6 +202,7 @@ function Sound({ volume, onChange }: { volume: number; onChange: (volume: number
     onChange(next);
     if (next) localStorage.setItem("volume", String(next));
   };
+  const turnOn = () => change(Number(localStorage.getItem("volume")) || 70);
   return (<>
     <button ref={button} type="button" className="tool" aria-pressed={volume > 0} popoverTarget="volume">{volume ? <Volume2 /> : <VolumeX />}<span>{volume ? "Sound on" : "Sound off"}</span></button>
     <div id="volume" className="volume" popover="auto" onBeforeToggle={(e) => {
@@ -213,9 +214,9 @@ function Sound({ volume, onChange }: { volume: number; onChange: (volume: number
       const at = button.current!.getBoundingClientRect();
       e.currentTarget.style.left = `${Math.max(12, Math.min(innerWidth - 284, at.left + at.width / 2 - 136))}px`;
       e.currentTarget.style.bottom = `${innerHeight - at.top + 8}px`;
-      if (!volume) change(Number(localStorage.getItem("volume")) || 70);
+      if (!volume) turnOn();
     }}>
-      <button type="button" className="icon" aria-label={volume ? "Turn sound off" : "Turn sound on"} onClick={() => change(volume ? 0 : Number(localStorage.getItem("volume")) || 70)}>{volume ? <Volume2 /> : <VolumeX />}</button>
+      <button type="button" className="icon" aria-label={volume ? "Turn sound off" : "Turn sound on"} onClick={() => (volume ? change(0) : turnOn())}>{volume ? <Volume2 /> : <VolumeX />}</button>
       <input type="range" min={0} max={100} value={volume} aria-label="Volume" onChange={(e) => change(Number(e.target.value))} />
       <output>{volume}</output>
     </div>

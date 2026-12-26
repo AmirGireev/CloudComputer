@@ -97,9 +97,9 @@ def pines(seed, base, tall, count):
     return edge
 
 
-def curve(points, closed=True, steps=24):
+def curve(points, steps=24):
     dots = np.array(points, np.float32)
-    dots = np.concatenate([dots[-1:], dots, dots[:2]]) if closed else np.concatenate([dots[:1], dots, dots[-1:]])
+    dots = np.concatenate([dots[-1:], dots, dots[:2]])
     part = (np.arange(steps) / steps)[:, None]
     return np.concatenate([
         0.5 * (2 * b + (c - a) * part + (2 * a - 5 * b + 4 * c - d) * part ** 2 + (3 * b - a - 3 * c + d) * part ** 3)
@@ -365,7 +365,6 @@ def whale():
         glow(image, "#bff8f0", smooth(0.45, 1.0, beam) * smooth(0.95, 0.0, Y) ** 1.5 * power * np.exp(-np.abs(angle) * 0.9))
     net = 1 - np.abs(clouds(702, 22, 60, 3) * 2 - 1)
     glow(image, "#ffffff", smooth(0.80, 0.98, net) * smooth(0.13, 0.0, Y) * 0.7)
-    at = np.arange(W) / H
     lay(image, "#0c4a80", below(0.90 - line(710, 5, 5) * 0.16) * 0.55)
     rng = np.random.default_rng(715)
     for _ in range(130):
@@ -414,7 +413,7 @@ def village():
         color = rgb(snow) * (1 - shade) + rgb(rock) * shade
         lay(image, color + (rgb(rock) * 0.85 - color) * (bare * 0.55)[..., None], below(edge))
         lay(image, "#8f9ccf", smooth(0.02, 0.26, Y - edge) * 0.7)
-    at, rng = np.arange(W) / H, np.random.default_rng(820)
+    rng = np.random.default_rng(820)
 
     def slope(seed, base, wave, light, dark):
         edge = base - line(seed, 3, 2) * wave

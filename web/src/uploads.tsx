@@ -3,7 +3,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { freeName } from "../../shared/names.ts";
 import type { FileList } from "../../shared/protocol.ts";
 import { api, errorText } from "./api.ts";
-import { live } from "./live.ts";
+import { live, Watched } from "./live.ts";
 import { send, type Item } from "./pack.ts";
 import { Panel, sizeText } from "./parts.tsx";
 
@@ -14,9 +14,9 @@ interface Chosen {
   items: Promise<Item[]>;
 }
 
-interface Job extends Chosen {
+interface Job {
   id: number;
-  pc: string;
+  names: string[];
   folder: string;
   about: string;
   clash: string[] | null;
@@ -51,11 +51,10 @@ export function dropped(data: DataTransfer): Chosen {
   return entries.length ? { names: entries.map((entry) => entry.name), items: Promise.all(entries.map(walk)).then((lists) => lists.flat()) } : picked(data.files);
 }
 
-class Uploads {
+class Uploads extends Watched {
   jobs: Job[] = [];
   private nextId = 1;
   private turn: Promise<unknown> = Promise.resolve();
-  private watchers = new Set<() => void>();
 
   async add(pc: string, folder: string, chosen: Chosen, asks: boolean) {
     if (!chosen.names.length) return;
@@ -63,7 +62,7 @@ class Uploads {
     const stopped = new Promise<never>((_, fail) => stop.signal.addEventListener("abort", () => fail(stop.signal.reason)));
     let answer: Job["answer"] = () => {};
     const answered = new Promise<boolean>((done) => (answer = done));
-    this.jobs = [...this.jobs, { ...chosen, id, pc, folder, about: "", clash: null, asks, part: null, stop, answer }];
+    this.jobs = [...this.jobs, { id, names: chosen.names, folder, about: "", clash: null, asks, part: null, stop, answer }];
     this.notify();
     try {
       const listed = api<FileList>("GET", `pcs/${pc}/files?path=${encodeURIComponent(folder)}`);
@@ -93,15 +92,6 @@ class Uploads {
     this.jobs = this.jobs.map((job) => (job.id === id ? { ...job, ...next } : job));
     this.notify();
   }
-
-  private notify() {
-    for (const watcher of this.watchers) watcher();
-  }
-
-  subscribe = (watcher: () => void) => {
-    this.watchers.add(watcher);
-    return () => void this.watchers.delete(watcher);
-  };
 
   snapshot = () => this.jobs;
 }

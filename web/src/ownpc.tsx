@@ -2,7 +2,6 @@
 import { AppWindow, ArrowLeft, Monitor, Settings, UserPlus } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { Pc } from "../../shared/protocol.ts";
-import { errorText } from "./api.ts";
 import { Backdrop } from "./backdrop.tsx";
 import { live, useLive } from "./live.ts";
 import { Invite } from "./panels.tsx";
@@ -56,7 +55,7 @@ function Choose({ pc, onShown }: { pc: Pc; onShown?: () => void }) {
       await share.start(pc.id, source);
       onShown?.();
     } catch (problem) {
-      if ((problem as Error).name !== "NotAllowedError") throw new Error(errorText(problem));
+      if ((problem as Error).name !== "NotAllowedError") throw problem;
     }
   });
   const list = (title: string, chosen: Source[]) => chosen.length > 0 && (

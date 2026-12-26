@@ -1,10 +1,11 @@
 // Shows all shared PCs with their branches and lets the host add new ones.
 import { FolderInput, Monitor, MonitorSmartphone, Pencil, Plus, Power, Send, Settings, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { Pc, Rules, Setup, ToClient } from "../../shared/protocol.ts";
+import type { Pc, Rules, Setup } from "../../shared/protocol.ts";
 import { api } from "./api.ts";
 import { Backdrop } from "./backdrop.tsx";
-import { useLive } from "./live.ts";
+import { andList } from "./explain.ts";
+import { useLive, type State } from "./live.ts";
 import { HandOver, TakeOver } from "./panels.tsx";
 import { Face, Panel, useTask } from "./parts.tsx";
 import { AppSettings, PcSettings, RuleFields } from "./rules.tsx";
@@ -42,7 +43,7 @@ export function Home({ go }: { go: (path: string) => void }) {
   }, [me?.host]);
 
   if (!state || !me) return <main className="home"><Backdrop /><p>Connecting</p></main>;
-  const linux = !me.host || (setup?.docker === "ready" && setup.image === "ready"), usable = linux || !!bridge;
+  const linux = !me.host || (setup?.docker === "ready" && setup.image === "ready");
   const roots = state.pcs.filter((pc) => !pc.parent && (linux || pc.own)).sort((a, b) => Number(b.status === "on") - Number(a.status === "on") || a.createdAt - b.createdAt);
   return (
     <main className="home">
@@ -53,7 +54,7 @@ export function Home({ go }: { go: (path: string) => void }) {
         <div className="actions">
           <button type="button" className="me" onClick={() => setNaming({ title: "Your name", name: me.name, path: "me" })}><Face person={me} /><span>{me.name}</span></button>
           {me.host && state.settings && <button type="button" onClick={() => setOpen("settings")}><Settings />Settings</button>}
-          {me.host && usable && roots.length > 0 && <>
+          {me.host && (linux || bridge) && roots.length > 0 && <>
             {linux && <button type="button" onClick={() => setOpen("take")}><FolderInput />Take over a PC</button>}
             <button type="button" className="main" onClick={() => setAdding(true)}><Plus />New PC</button>
           </>}
@@ -93,11 +94,11 @@ export function Home({ go }: { go: (path: string) => void }) {
   );
 }
 
-function lively({ pcs, people, me }: Extract<ToClient, { t: "state" }>) {
+function lively({ pcs, people, me }: State) {
   const on = pcs.filter((pc) => pc.status === "on").length;
   const inside = people.filter((p) => p.at && p.id !== me && pcs.some((pc) => pc.id === p.at!.pc)).map((p) => p.name);
   if (!on) return "All are off.";
-  const names = inside.length > 3 ? `${inside.length} people are` : inside.length > 1 ? `${inside.slice(0, -1).join(", ")} and ${inside.at(-1)} are` : inside.length ? `${inside[0]} is` : "";
+  const names = inside.length > 3 ? `${inside.length} people are` : inside.length ? `${andList(inside)} ${inside.length > 1 ? "are" : "is"}` : "";
   return `${on === 1 ? "One is" : `${on} are`} on${names ? `, and ${names} inside` : ""}.`;
 }
 
@@ -120,7 +121,8 @@ function Rename({ title, name: old, path, onClose }: Naming & { onClose: () => v
   );
 }
 
-function Branch({ pc, go, onRemove, onName, onGive, onRules, onShare }: { onShare: (pc: Pc) => void; pc: Pc; go: (path: string) => void; onRemove: (pc: Pc) => void; onName: (naming: Naming) => void; onGive: (pc: Pc) => void; onRules: (pc: Pc) => void }) {
+function Branch(props: { pc: Pc; go: (path: string) => void; onRemove: (pc: Pc) => void; onName: (naming: Naming) => void; onGive: (pc: Pc) => void; onRules: (pc: Pc) => void; onShare: (pc: Pc) => void }) {
+  const { pc, go, onRemove, onName, onGive, onRules, onShare } = props;
   const { state, thumbs } = useLive();
   const { busy, run } = useTask();
   const me = state!.people.find((p) => p.id === state!.me)!;
@@ -159,7 +161,7 @@ function Branch({ pc, go, onRemove, onName, onGive, onRules, onShare }: { onShar
         {about && <p className="quiet" role="status">{pc.twin!.busy && <span className="working" />} {about}</p>}
         <div className="acts">
           <button type="button" className={pc.parent ? "" : "main"} disabled={locked || !!busy || (pc.twin?.first && !there)} onClick={open}>{there ? "Join" : busy === "open" ? "Turning on" : on || pc.own ? "Open" : "Turn on"}</button>
-          {pc.may.stop && on && <button type="button" className="icon" disabled={!!busy} title={pc.own ? "Stop showing" : "Turn off"} aria-label={`Turn off ${pc.name}`} onClick={() => void run("power", () => api("POST", `pcs/${pc.id}/off`))}><Power /></button>}
+          {pc.may.stop && on && <button type="button" className="icon" disabled={!!busy} title={pc.own ? "Stop showing" : "Turn off"} aria-label={`${pc.own ? "Stop showing" : "Turn off"} ${pc.name}`} onClick={() => void run("power", () => api("POST", `pcs/${pc.id}/off`))}><Power /></button>}
           {mayChange && <button type="button" className="icon" title="Rename" aria-label={`Rename ${pc.name}`} onClick={() => onName({ title: "Rename PC", name: pc.name, path: `pcs/${pc.id}` })}><Pencil /></button>}
           {me.host && !pc.parent && <button type="button" className="icon" title="Settings" aria-label={`Settings of ${pc.name}`} onClick={() => onRules(pc)}><Settings /></button>}
           {me.host && !pc.parent && !pc.own && <button type="button" className="icon" title="On several computers" aria-label={`Use ${pc.name} on several computers`} onClick={() => onShare(pc)}><MonitorSmartphone /></button>}
@@ -168,7 +170,7 @@ function Branch({ pc, go, onRemove, onName, onGive, onRules, onShare }: { onShar
         </div>
       </div>
     </li>
-    {children.map((c) => <Branch key={c.id} pc={c} go={go} onRemove={onRemove} onName={onName} onGive={onGive} onRules={onRules} onShare={onShare} />)}
+    {children.map((c) => <Branch key={c.id} {...props} pc={c} />)}
     {stale && <StaleTwin pc={pc} reason={stale} go={go} onClose={() => setStale("")} />}
   </>);
 }
@@ -231,25 +233,21 @@ function SetupSteps({ setup, onBuild, onWake }: { setup: Setup; onBuild: () => v
       </section>
     );
   }
+  if (setup.image === "building") {
+    return (
+      <section className="empty">
+        <h2>Setting up Linux</h2>
+        <progress value={setup.progress} max={1} aria-label="Setup progress" />
+        <p>{setup.step}. This takes several minutes, but only once.</p>
+      </section>
+    );
+  }
+  const failed = setup.image === "failed";
   return (
     <section className="empty">
-      <h2>{setup.image === "building" ? "Setting up Linux" : setup.image === "failed" ? "The setup did not finish" : "Set up Linux once"}</h2>
-      {setup.image === "building" ? (
-        <>
-          <progress value={setup.progress} max={1} aria-label="Setup progress" />
-          <p>{setup.step}. This takes several minutes, but only once.</p>
-        </>
-      ) : setup.image === "failed" ? (
-        <>
-          <pre>{setup.step}</pre>
-          <button type="button" className="main" onClick={onBuild}>Try again</button>
-        </>
-      ) : (
-        <>
-          <p>This downloads about 7 GB and takes several minutes.</p>
-          <button type="button" className="main" onClick={onBuild}>Set up Linux</button>
-        </>
-      )}
+      <h2>{failed ? "The setup did not finish" : "Set up Linux once"}</h2>
+      {failed ? <pre>{setup.step}</pre> : <p>This downloads about 7 GB and takes several minutes.</p>}
+      <button type="button" className="main" onClick={onBuild}>{failed ? "Try again" : "Set up Linux"}</button>
     </section>
   );
 }

@@ -5,14 +5,27 @@ import type { Pc, ToClient, ToServer } from "../../shared/protocol.ts";
 export type State = Extract<ToClient, { t: "state" }>;
 type Listener = (message: ToClient) => void;
 
-export interface Toast {
+interface Toast {
   id: number;
   text: string;
   tone: "info" | "problem";
   action?: { label: string; run: () => void };
 }
 
-export class Line {
+export class Watched {
+  private watchers = new Set<() => void>();
+
+  protected notify() {
+    for (const watcher of this.watchers) watcher();
+  }
+
+  subscribe = (watcher: () => void) => {
+    this.watchers.add(watcher);
+    return () => void this.watchers.delete(watcher);
+  };
+}
+
+export class Line extends Watched {
   connected = false;
   onPacket: (packet: ArrayBuffer) => void = () => {};
   onOpen: () => void = () => {};
@@ -85,7 +98,6 @@ class Live extends Line {
   state: State | null = null;
   thumbs = new Map<string, string>();
   toasts: Toast[] = [];
-  private watchers = new Set<() => void>();
   private version = 0;
   private nextToast = 1;
 
@@ -119,15 +131,10 @@ class Live extends Line {
     this.notify();
   }
 
-  private notify() {
+  protected notify() {
     this.version++;
-    for (const watcher of this.watchers) watcher();
+    super.notify();
   }
-
-  subscribe = (watcher: () => void) => {
-    this.watchers.add(watcher);
-    return () => void this.watchers.delete(watcher);
-  };
 
   snapshot = () => this.version;
 }

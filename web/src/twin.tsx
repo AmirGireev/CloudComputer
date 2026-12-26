@@ -3,10 +3,10 @@ import { MonitorX } from "lucide-react";
 import { useState } from "react";
 import type { Pc } from "../../shared/protocol.ts";
 import { api } from "./api.ts";
+import { andList } from "./explain.ts";
 import { CopyLink } from "./panels.tsx";
 import { Panel, useTask } from "./parts.tsx";
 
-const names = (list: string[]) => new Intl.ListFormat("en").format(list);
 const whenText = (at: number) => new Date(at).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 export const elsewhere = (pc: Pc) => (pc.status === "on" || pc.status === "starting" ? undefined : pc.twin?.others.find((other) => other.on));
@@ -15,8 +15,8 @@ export function twinText(pc: Pc) {
   const twin = pc.twin;
   if (!twin) return "";
   if (twin.busy) return twin.busy;
-  const all = names(twin.others.map((other) => other.name)), there = twin.others.find((other) => other.on), away = twin.others.filter((other) => !other.online);
-  if (twin.first) return away.length ? `Waiting for ${names(away.map((other) => other.name))}. The copy to this computer is not finished yet.` : "Copying to this computer";
+  const all = andList(twin.others.map((other) => other.name)), there = twin.others.find((other) => other.on), away = twin.others.filter((other) => !other.online);
+  if (twin.first) return away.length ? `Waiting for ${andList(away.map((other) => other.name))}. The copy to this computer is not finished yet.` : "Copying to this computer";
   if (there && pc.status === "on") return `Also on at ${there.name}. Changes from both are put together.`;
   if (there) return `On at ${there.name} right now`;
   if (!twin.others.length) return "";

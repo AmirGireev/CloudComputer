@@ -17,17 +17,17 @@ interface Props {
   line?: Line;
   float?: boolean;
   target: Target;
-  volume: number;
-  typing: boolean;
-  onTyping: (on: boolean) => void;
-  onAt: (screen: number, part: number) => void;
+  volume?: number;
+  typing?: boolean;
+  onTyping?: (on: boolean) => void;
+  onAt?: (screen: number, part: number) => void;
   onLost: (reason: string) => void;
 }
 
 const nameOf = ({ pc, screen, part }: Target) => `${pc}/${screen}/${part}`;
 const HOME: View = { zoom: 1, x: 0, y: 0 };
 
-export function Stage({ line = live, float = false, target, volume, typing, onTyping, onAt, onLost }: Props) {
+export function Stage({ line = live, float = false, target, volume = 0, typing, onTyping, onAt, onLost }: Props) {
   const { state } = useLive();
   const [connected, setConnected] = useState(line.connected);
   const [part, setPart] = useState(0);
@@ -50,8 +50,8 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
   const current = useRef(target);
   current.current = target;
 
-  const foreign = !!state?.pcs.find((p) => p.id === target.pc)?.screens.find((s) => s.screen === target.screen)?.own;
-  const mine = target.screen === null || state?.pcs.find((p) => p.id === target.pc)?.screens.find((s) => s.screen === target.screen)?.person === state?.me;
+  const pc = state?.pcs.find((p) => p.id === target.pc), screen = pc?.screens.find((s) => s.screen === target.screen);
+  const mine = target.screen === null || screen?.person === state?.me;
 
   const setView = useCallback((next: View) => {
     viewRef.current = next;
@@ -111,7 +111,7 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
         number.current = m.screen;
         settled.current = nameOf({ ...current.current, part: m.part });
         setPart(m.part);
-        onAt(m.screen, m.part);
+        onAt?.(m.screen, m.part);
       }
     } else if (m.t === "shape") {
       setCursor(m.png ? `url(data:image/png;base64,${m.png}) ${m.x} ${m.y}, default` : "none");
@@ -171,8 +171,6 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
   useEffect(() => player.current?.setVolume(volume), [volume]);
   useEffect(() => line.send({ t: "sound", on: loud }), [line, loud, target.pc, target.screen, target.part]);
 
-  const pc = state?.pcs.find((p) => p.id === target.pc);
-  const people = state?.people ?? [];
   const waiting = !connected ? "Reconnecting to the host" : pc?.status === "starting" ? `Starting ${pc.name}` : ready ? "" : "Opening the screen";
   const scale = fit.width / shown.width;
 
@@ -185,7 +183,7 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
       role="application"
       aria-label="Screen of the shared PC. Press Control, Alt and Home to leave it."
       onDragOver={(e) => {
-        if (foreign || !e.dataTransfer.types.includes("Files")) return;
+        if (screen?.own || !e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = "copy";
         setDropping(true);
@@ -200,7 +198,7 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
       <div className="picture" data-own={mine} style={{ width: fit.width, height: fit.height, transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}>
         <canvas ref={canvas} width={1280} height={800} style={{ cursor }} />
         {pointers.map((p) => {
-          const person = people.find((x) => x.id === p.person.replace(/^pc-/, ""));
+          const person = state?.people.find((x) => x.id === p.person.replace(/^pc-/, ""));
           return person && (
             <div key={p.person} className="pointer" data-down={p.down} style={{ transform: `translate(${p.x * scale}px, ${p.y * scale}px)`, color: person.color }}>
               <svg width="20" height="22" viewBox="0 0 20 22" aria-hidden="true"><path d="M1.5 1.5v16l4.4-3.9 2.8 6.4 3.3-1.4-2.8-6.3h6z" fill="currentColor" stroke="#fff" strokeWidth="1.6" strokeLinejoin="round" /></svg>
@@ -212,7 +210,7 @@ export function Stage({ line = live, float = false, target, volume, typing, onTy
       {waiting && <div className="veil" role="status"><span className="working" />{waiting}</div>}
       {dropping && <div className="veil drop">Drop to copy to the desktop</div>}
     </div>
-    {typing && <PhoneKeys line={line} onClose={() => onTyping(false)} />}
+    {typing && <PhoneKeys line={line} onClose={() => onTyping?.(false)} />}
   </>);
 }
 
@@ -224,8 +222,7 @@ async function copyHere(text: string) {
   }
 }
 
-const EXTRA: [string, number][] = [["Esc", KEYS.Escape], ["Tab", KEYS.Tab], ["←", KEYS.Left], ["↑", KEYS.Up], ["↓", KEYS.Down], ["→", KEYS.Right]];
-const NAMES: Record<string, string> = { "←": "Left", "↑": "Up", "↓": "Down", "→": "Right" };
+const EXTRA: [string, number, string?][] = [["Esc", KEYS.Escape], ["Tab", KEYS.Tab], ["←", KEYS.Left, "Left"], ["↑", KEYS.Up, "Up"], ["↓", KEYS.Down, "Down"], ["→", KEYS.Right, "Right"]];
 
 function PhoneKeys({ line, onClose }: { line: Line; onClose: () => void }) {
   const area = useRef<HTMLTextAreaElement>(null);
@@ -275,8 +272,8 @@ function PhoneKeys({ line, onClose }: { line: Line; onClose: () => void }) {
       {([["Ctrl", KEYS.Control], ["Alt", KEYS.Alt]] as const).map(([name, sym]) => (
         <button key={name} type="button" aria-pressed={held.includes(sym)} onPointerDown={keep} onClick={() => hold(sym)}>{name}</button>
       ))}
-      {EXTRA.map(([name, sym]) => (
-        <button key={name} type="button" aria-label={NAMES[name] ?? name} onPointerDown={keep} onClick={() => type(sym)}>{name}</button>
+      {EXTRA.map(([name, sym, label = name]) => (
+        <button key={name} type="button" aria-label={label} onPointerDown={keep} onClick={() => type(sym)}>{name}</button>
       ))}
     </div>
   );

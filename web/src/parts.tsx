@@ -10,7 +10,7 @@ export function Panel({ title, onClose, children, wide }: { title: string; onClo
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const box = dialog.current!;
-    if (!box.open) box.showModal();
+    box.showModal();
     box.querySelector<HTMLElement>("[data-first]")?.focus();
     return () => box.close();
   }, []);
@@ -29,11 +29,6 @@ export function Panel({ title, onClose, children, wide }: { title: string; onClo
 
 export function useTask() {
   const [busy, setBusy] = useState("");
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => void (alive.current = false);
-  }, []);
   const run = async (name: string, work: () => Promise<unknown>) => {
     setBusy(name);
     try {
@@ -43,7 +38,7 @@ export function useTask() {
       live.toast(errorText(problem), "problem");
       return false;
     } finally {
-      if (alive.current) setBusy("");
+      setBusy("");
     }
   };
   return { busy, run };
@@ -68,10 +63,8 @@ export function Scene({ children }: { children: ReactNode }) {
   return <main className="scene"><Backdrop /><div className="card"><img src="/icon.svg" alt="" width="52" height="52" />{children}</div></main>;
 }
 
-export const initial = (name: string) => [...name.trim()][0]?.toUpperCase() ?? "?";
-
 export function Face({ person }: { person: Person }) {
-  return <span className="face" style={{ background: person.color }} title={person.name} data-online={person.online}>{initial(person.name)}</span>;
+  return <span className="face" style={{ background: person.color }} title={person.name} data-online={person.online}>{[...person.name.trim()][0]?.toUpperCase() ?? "?"}</span>;
 }
 
 export const sizeText = (bytes: number) => {

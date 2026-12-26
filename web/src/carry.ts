@@ -21,7 +21,7 @@ export interface Carried {
 
 export const fileLink = (pc: string, path: string, folder: boolean) => `/api/pcs/${pc}/file?path=${encodeURIComponent(path)}${folder ? "&folder=1" : ""}`;
 
-export async function saveHere(pc: string, items: Dragged[]) {
+async function saveHere(pc: string, items: Dragged[]) {
   for (const item of items) {
     const link = document.createElement("a");
     link.href = fileLink(pc, item.path, item.folder);

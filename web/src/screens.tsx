@@ -8,7 +8,6 @@ import { Panel, useTask } from "./parts.tsx";
 import { Stage, type Target } from "./stage.tsx";
 
 const BAR = 38, SMALLEST = 220;
-const nothing = () => {};
 
 export interface Pulled {
   pc: string;
@@ -111,7 +110,7 @@ export function FloatWindow({ float, level, onChange, onRaise, onBig, onWindow }
         <button type="button" className="icon" title="Put it back" aria-label="Put it back" onClick={close}><X /></button>
       </header>
       <div className="float-body" style={{ aspectRatio: shape }}>
-        <Stage line={line} float target={float} volume={0} typing={false} onTyping={nothing} onAt={nothing} onLost={close} />
+        <Stage line={line} float target={float} onLost={close} />
       </div>
       <i className="corner" onPointerDown={start} onPointerMove={size} onPointerUp={stop} onPointerCancel={stop} />
     </section>
@@ -277,11 +276,11 @@ export function Screens({ family, people, me, phone, current, visit, onAdd, onOw
 
   const spread = fan && family.flatMap((pc) => {
     const all = groups(pc), found = fan.key === pc.id ? all : all.filter((group) => group.key === fan.key);
-    return found.length && found.flatMap((group) => group.shown).length > 1 ? [{ pc, found }] : [];
+    return found.flatMap((group) => group.shown).length > 1 ? [{ pc, found }] : [];
   })[0];
   return (<>
     <Rail still={phone} many={family.length > 1} onMove={() => setFan(null)}>{family.map(lane)}</Rail>
-    {spread && <div className="fan" style={{ left: Math.max(8, Math.min(fan.left - 12, innerWidth - spread.found.length * 136 - 24)), bottom: fan.bottom }} onPointerEnter={() => clearTimeout(timer.current)} onPointerLeave={(e) => e.pointerType === "mouse" && leave()}>
+    {spread && <div className="fan" style={{ left: keep(fan.left - 12, 8, innerWidth - spread.found.length * 136 - 24), bottom: fan.bottom }} onPointerEnter={() => clearTimeout(timer.current)} onPointerLeave={(e) => e.pointerType === "mouse" && leave()}>
       {spread.found.map(({ key, shown }) => <div key={key}>{shown.map((s) => card(spread.pc, s))}</div>)}
     </div>}
     {ghost && <div className="ghost" style={{ left: ghost.x, top: ghost.y }}>{ghost.picture && <img src={ghost.picture} alt="" />}</div>}

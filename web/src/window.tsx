@@ -4,8 +4,6 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { useLive, useReturn } from "./live.ts";
 import { Stage } from "./stage.tsx";
 
-const nothing = () => {};
-
 export function OwnWindow({ id, who, part }: { id: string; who: string; part: number }) {
   const { state } = useLive();
   const [lost, setLost] = useState("");
@@ -41,7 +39,7 @@ export function OwnWindow({ id, who, part }: { id: string; who: string; part: nu
             <p>{lost}</p>
             <button type="button" className="main" onClick={again}>Try again</button>
           </div></div>
-        ) : <Stage key={attempt} target={{ pc: id, screen: mine ? null : Number(who), part }} volume={0} typing={false} onTyping={nothing} onAt={nothing} onLost={setLost} />}
+        ) : <Stage key={attempt} target={{ pc: id, screen: mine ? null : Number(who), part }} onLost={setLost} />}
       </div>
     </div>
   );

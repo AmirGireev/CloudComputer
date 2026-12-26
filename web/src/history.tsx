@@ -3,13 +3,12 @@ import { History as HistoryIcon, Save } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { Pc, Saved, SavedChanges } from "../../shared/protocol.ts";
 import { api, errorText } from "./api.ts";
-import { plain, plainNames, plainPrograms } from "./explain.ts";
+import { count, plain, plainNames, plainPrograms } from "./explain.ts";
 import { live } from "./live.ts";
 import { Panel, useTask } from "./parts.tsx";
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 const date = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
-const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
 const dayOf = (at: number) => {
   const today = new Date().setHours(0, 0, 0, 0), day = new Date(at).setHours(0, 0, 0, 0);

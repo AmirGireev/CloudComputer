@@ -4,7 +4,7 @@ import type { Line } from "./live.ts";
 
 export const KEYS = {
   BackSpace: 0xff08, Tab: 0xff09, Return: 0xff0d, Escape: 0xff1b, Left: 0xff51, Up: 0xff52, Right: 0xff53, Down: 0xff54,
-  Control: 0xffe3, Alt: 0xffe9, Super: 0xffeb,
+  Control: 0xffe3, Alt: 0xffe9,
 };
 const CONTROL_RIGHT = 0xffe4;
 const LEFT = 1, MIDDLE = 2, RIGHT = 4, UP = 8, DOWN = 16, WHEEL_LEFT = 32, WHEEL_RIGHT = 64;

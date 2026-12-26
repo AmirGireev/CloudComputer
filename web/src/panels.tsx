@@ -1,4 +1,4 @@
-// Holds the windows for inviting, handing over, files, programs and copies.
+// Holds the windows for inviting, handing over, files and copies.
 import { ArrowUp, Check, Copy, Download, File as FileIcon, Folder, FolderOpen, FolderUp, RefreshCw, Save, Upload, UserMinus } from "lucide-react";
 import qrcode from "qrcode-generator";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -57,7 +57,7 @@ export function Invite({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   const [link, setLink] = useState("");
   const { run } = useTask();
   const sharing = state!.sharing;
-  const others = state!.people.filter((p) => p.id !== state!.me && (!p.host || p.online) && (p.online || !p.host));
+  const others = state!.people.filter((p) => p.id !== state!.me && (p.online || !p.host));
   const token = state!.invites[pc.root];
 
   useEffect(() => {
@@ -97,7 +97,7 @@ export function HandOver({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   useEffect(() => {
     if (open) void run("give", async () => setLink((await api<{ link: string }>("POST", `pcs/${pc.id}/give`)).link));
     else setLink("");
-  }, [pc.id, open, sharing.home, sharing.internet]);
+  }, [pc.id, sharing.home, sharing.internet]);
   return (
     <Panel title={`Hand over ${pc.name}`} onClose={onClose}>
       <p>The PC moves to another computer with all files and programs.</p>
@@ -147,17 +147,21 @@ export function Files({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   const [path, setPath] = useState("");
   const [problem, setProblem] = useState("");
   const input = useRef<HTMLInputElement>(null), folder = useRef<HTMLInputElement>(null);
+  const wanted = useRef(path);
+  wanted.current = path;
   const load = useCallback(async () => {
     try {
-      setList(await api<FileList>("GET", `pcs/${pc.id}/files?path=${encodeURIComponent(path)}`));
+      const found = await api<FileList>("GET", `pcs/${pc.id}/files?path=${encodeURIComponent(path)}`);
+      if (wanted.current !== path) return;
+      setList({ ...found, path });
       setProblem("");
     } catch (e) {
-      setProblem(errorText(e));
+      if (wanted.current === path) setProblem(errorText(e));
     }
   }, [pc.id, path]);
   useEffect(() => void load(), [load]);
 
-  const inside = (name: string) => (path ? `${path}/${name}` : name);
+  const inside = (name: string) => (list?.path ? `${list.path}/${name}` : name);
   const send = (files: HTMLInputElement) => {
     const chosen = picked(files.files ?? []);
     files.value = "";

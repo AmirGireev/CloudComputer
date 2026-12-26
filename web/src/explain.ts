@@ -2,7 +2,7 @@
 import { programNames } from "./programs.tsx";
 
 export type Kind = "file" | "picture" | "document" | "code" | "shortcut" | "settings" | "git" | "system";
-export interface Plain { kind: Kind; group: string; name: string; what: string; place: string }
+interface Plain { kind: Kind; group: string; name: string; what: string; place: string }
 
 const KINDS: [RegExp, Kind, string][] = [
   [/^(png|jpe?g|gif|webp|bmp|svg|ico|heic)$/, "picture", "Picture"],
@@ -26,17 +26,13 @@ const big = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 export function plain(path: string): Plain {
   const parts = path.replace(/^\/home\/pc\//, "").split("/"), last = parts.at(-1)!;
+  if (path.startsWith("/") && !path.startsWith("/home/pc/")) return { kind: "system", group: "system", name: "Program files", what: "Files outside of the home folder", place: "" };
   const git = parts.indexOf(".git");
-  if (path.startsWith("/home/pc/") || !path.startsWith("/")) {
-    if (git > 0) {
-      const project = parts.slice(0, git).join("/");
-      return { kind: "git", group: `git:${project}`, name: `Git history of ${parts[git - 1]}`, what: "The commits of a project", place: "" };
-    }
-    if (parts[0]!.startsWith(".")) {
-      const key = parts[0]!.slice(1).replace(/\.json$/, ""), owner = OWNERS[key] ?? big(key);
-      return { kind: "settings", group: `settings:${owner}`, name: `Settings of ${owner}`, what: "What the program remembers", place: "" };
-    }
-  } else return { kind: "system", group: "system", name: "Program files", what: "Files outside of the home folder", place: "" };
+  if (git > 0) return { kind: "git", group: `git:${parts.slice(0, git).join("/")}`, name: `Git history of ${parts[git - 1]}`, what: "The commits of a project", place: "" };
+  if (parts[0]!.startsWith(".")) {
+    const key = parts[0]!.slice(1).replace(/\.json$/, ""), owner = OWNERS[key] ?? big(key);
+    return { kind: "settings", group: `settings:${owner}`, name: `Settings of ${owner}`, what: "What the program remembers", place: "" };
+  }
   const folders = parts.slice(0, -1), end = last.includes(".") ? last.split(".").at(-1)!.toLowerCase() : "";
   const [, kind, what] = KINDS.find(([test]) => test.test(end)) ?? [null, "file", "File"] as const;
   const name = kind === "shortcut" ? big(last.replace(/\.desktop$/, "").split(".").at(-1)!) : last;
@@ -45,6 +41,8 @@ export function plain(path: string): Plain {
 }
 
 export const plainNames = (paths: string[]) => [...new Set(paths.map((path) => plain(path).name))];
+
+export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export const andList = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 

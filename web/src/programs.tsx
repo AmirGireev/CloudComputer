@@ -108,7 +108,7 @@ export function Programs({ pc, onClose }: { pc: Pc; onClose: () => void }) {
     if (failed.length) throw new Error(`Could not install ${failed.join(", ")}. Check the name.`);
     live.toast(`${name} is installed on ${pc.name}`);
   });
-  const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean), typed = words.join(" ");
   const groups = Object.entries(PROGRAMS).map(([group, programs]) => ({
     group,
     programs: programs.map(([name, packages]) => ({ name, packages, done: packages.every((p) => installed?.includes(p)) }))
@@ -137,8 +137,8 @@ export function Programs({ pc, onClose }: { pc: Pc; onClose: () => void }) {
       ))}
       {installed && other && (
         <ul className="rows compact">
-          <li><span>{words.join(" ")}<small>Not in this list, but maybe in Debian</small></span>
-            <button type="button" disabled={!!busy} onClick={() => void install(words.join(" "), words).then((ok) => ok && setText(""))}>{busy === words.join(" ") ? "Installing" : "Try it"}</button>
+          <li><span>{typed}<small>Not in this list, but maybe in Debian</small></span>
+            <button type="button" disabled={!!busy} onClick={() => void install(typed, words).then((ok) => ok && setText(""))}>{busy === typed ? "Installing" : "Try it"}</button>
           </li>
         </ul>
       )}

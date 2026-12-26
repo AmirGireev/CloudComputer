@@ -3,12 +3,11 @@ import { Code2, File as FileIcon, FileText, GitBranch, Image as ImageIcon, Link2
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MergeChoice, MergeFile, MergePlan, MergeResult, MergeSide, Pc } from "../../shared/protocol.ts";
 import { api, errorText } from "./api.ts";
-import { andList, plain, plainNames, plainPrograms, type Kind } from "./explain.ts";
+import { andList, count, plain, plainNames, plainPrograms, type Kind } from "./explain.ts";
 import { goBack } from "./history.tsx";
 import { live } from "./live.ts";
 import { Panel, useTask } from "./parts.tsx";
 
-const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const time = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const ICONS: Record<Kind, typeof FileIcon> = { file: FileIcon, picture: ImageIcon, document: FileText, code: Code2, shortcut: Link2, settings: Settings, git: GitBranch, system: Package };
 
@@ -83,10 +82,6 @@ export function Merge({ pc, family, onClose, onDone }: { pc: Pc; family: Pc[]; o
     for (const { file } of single) choose([file.path], side !== "both" ? side : file.oursGone ? "theirs" : file.theirsGone ? "ours" : "both");
     if (side !== "both") for (const group of groups) choose(group.paths, side);
   };
-  const pick = (next: string, other: string, set: (id: string) => void, swap: (id: string) => void) => {
-    if (next === other) swap(next === from ? into : from);
-    set(next);
-  };
   const names = family.map((p) => <option key={p.id} value={p.id}>{p.name}{p.parent ? "" : " (main PC)"}</option>);
   const merge = () => run("merge", async () => {
     const { counts, skipped, installed, failed, undo } = await api<MergeResult>("POST", `pcs/${from}/merge`, { id: plan!.id, choices });
@@ -123,8 +118,8 @@ export function Merge({ pc, family, onClose, onDone }: { pc: Pc; family: Pc[]; o
   return (
     <Panel title="Merge" onClose={onClose} wide>
       <div className="pair">
-        <label>Take the changes from<select value={from} disabled={!!busy} onChange={(e) => pick(e.target.value, into, setFrom, setInto)}>{names}</select></label>
-        <label>Put them into<select value={into} disabled={!!busy} onChange={(e) => pick(e.target.value, from, setInto, setFrom)}>{names}</select></label>
+        <label>Take the changes from<select value={from} disabled={!!busy} onChange={(e) => (e.target.value === into && setInto(from), setFrom(e.target.value))}>{names}</select></label>
+        <label>Put them into<select value={into} disabled={!!busy} onChange={(e) => (e.target.value === from && setFrom(into), setInto(e.target.value))}>{names}</select></label>
       </div>
       {!plan && !problem && <p className="quiet" role="status"><span className="working" /> Comparing both PCs</p>}
       {problem && <p className="warn">{problem}</p>}
