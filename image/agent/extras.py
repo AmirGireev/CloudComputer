@@ -20,13 +20,13 @@ Signed-By: /usr/share/keyrings/chatgpt-archive-keyring.gpg
 DEFAULTS = {"claude-desktop": 'CLAUDE_DESKTOP_ADD_REPO="false"\n', "chatgpt": 'repo_add_once="false"\n'}
 CURSOR = "/etc/apt/sources.list.d/cursor.sources"
 LEAN = ("claude-desktop", "chatgpt", "cursor")
-ACCOUNT = """own="$HOME/.config/accounts/${CLOUDPC_PERSON:-shared}"
+ACCOUNT = programs.DRAW + """own="$HOME/.config/accounts/${CLOUDPC_PERSON:-shared}"
 mkdir -p "$own"
 export CLAUDE_CONFIG_DIR="$own/claude-code" CODEX_HOME="$own/codex"
 mkdir -p "$CODEX_HOME"
 unshare -U true 2> /dev/null || open=(--no-sandbox)
 """
-START = 'exec {program} "${{open[@]}}" --disable-gpu --password-store=basic --user-data-dir="$own/{name}" "$@"\n'
+START = 'exec {program} "${{open[@]}}" "${{gpu[@]}}" --password-store=basic --user-data-dir="$own/{name}" "$@"\n'
 WINDOW = """[Desktop Entry]
 Type=Application
 Name=Gemini

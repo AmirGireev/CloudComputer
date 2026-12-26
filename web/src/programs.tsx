@@ -1,10 +1,12 @@
 // Shows programs that can be added to a PC and installs them with one click.
+import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { Pc } from "../../shared/protocol.ts";
 import { api } from "./api.ts";
 import { live } from "./live.ts";
 import { Panel, useTask } from "./parts.tsx";
 
+const MORE = "More";
 const PROGRAMS: Record<string, [string, string, string[]][]> = {
   "AI apps": [
     ["Claude", "Anthropic's app with chat and Claude Code, sign in with your own account", ["claude-desktop"]],
@@ -14,14 +16,9 @@ const PROGRAMS: Record<string, [string, string, string[]][]> = {
   ],
   Code: [
     ["VS Code", "Write code", ["code"]],
-    ["Geany", "Small and fast code editor", ["geany"]],
-    ["Arduino", "Program Arduino boards", ["arduino"]],
     ["Godot 3", "Make 2D and 3D games", ["godot3"]],
-    ["Meld", "Compare files and folders side by side", ["meld"]],
-    ["Gitg", "See the history of your Git project", ["gitg"]],
     ["GitHub command line", "Pull requests and issues in the terminal", ["gh"]],
     ["DB Browser", "Open and edit SQLite databases", ["sqlitebrowser"]],
-    ["FileZilla", "Upload files to a server", ["filezilla"]],
   ],
   "Languages and servers": [
     ["Node.js", "Run JavaScript and TypeScript", ["nodejs"]],
@@ -37,9 +34,7 @@ const PROGRAMS: Record<string, [string, string, string[]][]> = {
     ["Ruby", "Ruby with its tools", ["ruby-full"]],
     ["R", "Statistics and charts", ["r-base"]],
     ["PostgreSQL", "Database server", ["postgresql"]],
-    ["MariaDB", "Database server that works like MySQL", ["mariadb-server"]],
     ["Redis", "Fast store for data in memory", ["redis-server"]],
-    ["Nginx", "Web server", ["nginx"]],
   ],
   "Office and study": [
     ["WordCraft", "Word documents", ["wordcraft"]],
@@ -47,22 +42,12 @@ const PROGRAMS: Record<string, [string, string, string[]][]> = {
     ["DeckCraft", "PowerPoint slides", ["deckcraft"]],
     ["PdfCraft", "Read, edit and sign PDF files", ["pdfcraft"]],
     ["LibreOffice", "Another office suite", ["libreoffice-writer", "libreoffice-calc", "libreoffice-impress", "libreoffice-gtk3"]],
-    ["PDF Arranger", "Merge, split and sort PDF pages", ["pdfarranger"]],
-    ["Xournal++", "Handwritten notes, also on top of PDFs", ["xournalpp"]],
-    ["TeXstudio", "Write papers with LaTeX", ["texstudio"]],
-    ["Calibre", "Read and sort e-books", ["calibre"]],
-    ["GNU Octave", "Calculate like in MATLAB", ["octave"]],
-    ["GeoGebra", "Geometry and functions", ["geogebra"]],
   ],
   "Pictures and design": [
     ["PhotoCraft", "Edit photos", ["photocraft"]],
-    ["GIMP", "Edit photos with many tools", ["gimp"]],
-    ["Inkscape", "Logos and vector graphics", ["inkscape"]],
     ["Krita", "Draw and paint", ["krita"]],
     ["Drawing", "Simple painting, like Paint", ["drawing"]],
-    ["Scribus", "Flyers, posters and magazines", ["scribus"]],
     ["Dia", "Flowcharts and diagrams", ["dia"]],
-    ["OpenSCAD", "3D models for printing", ["openscad"]],
     ["Blender", "3D models and animation, slow without a graphics card", ["blender"]],
   ],
   "Music and video": [
@@ -70,20 +55,37 @@ const PROGRAMS: Record<string, [string, string, string[]][]> = {
     ["Audacity", "Record and cut sound", ["audacity"]],
     ["Shotcut", "Cut videos", ["shotcut"]],
     ["Kdenlive", "Cut videos with many tracks", ["kdenlive"]],
-    ["HandBrake", "Convert videos", ["handbrake"]],
-    ["MuseScore", "Write sheet music", ["musescore3"]],
   ],
   "Internet and safety": [
     ["Chrome", "Google's browser", ["google-chrome-stable"]],
     ["Firefox", "Mozilla's browser, to test your website", ["firefox-esr"]],
+  ],
+  [MORE]: [
+    ["Remmina", "Control other computers", ["remmina"]],
     ["Thunderbird", "Email and calendar", ["thunderbird"]],
     ["KeePassXC", "Store passwords in one locked file", ["keepassxc"]],
-    ["Remmina", "Control other computers", ["remmina"]],
-  ],
-  Games: [
     ["Chess", "Play against the computer", ["gnome-chess"]],
     ["Solitaire", "Over 80 card games", ["aisleriot"]],
     ["Luanti", "Build with blocks, alone or together", ["luanti"]],
+    ["Meld", "Compare files and folders side by side", ["meld"]],
+    ["Arduino", "Program Arduino boards", ["arduino"]],
+    ["Geany", "Small and fast code editor", ["geany"]],
+    ["Gitg", "See the history of your Git project", ["gitg"]],
+    ["FileZilla", "Upload files to a server", ["filezilla"]],
+    ["MariaDB", "Database server that works like MySQL", ["mariadb-server"]],
+    ["Nginx", "Web server", ["nginx"]],
+    ["PDF Arranger", "Merge, split and sort PDF pages", ["pdfarranger"]],
+    ["Calibre", "Read and sort e-books", ["calibre"]],
+    ["GNU Octave", "Calculate like in MATLAB", ["octave"]],
+    ["GeoGebra", "Geometry and functions", ["geogebra"]],
+    ["Xournal++", "Handwritten notes, also on top of PDFs", ["xournalpp"]],
+    ["TeXstudio", "Write papers with LaTeX", ["texstudio"]],
+    ["GIMP", "Edit photos with many tools", ["gimp"]],
+    ["Inkscape", "Logos and vector graphics", ["inkscape"]],
+    ["Scribus", "Flyers, posters and magazines", ["scribus"]],
+    ["OpenSCAD", "3D models for printing", ["openscad"]],
+    ["HandBrake", "Convert videos", ["handbrake"]],
+    ["MuseScore", "Write sheet music", ["musescore3"]],
   ],
 };
 
@@ -112,6 +114,15 @@ export function Programs({ pc, onClose }: { pc: Pc; onClose: () => void }) {
     programs: programs.map(([name, about, packages]) => ({ name, about, packages, done: packages.every((p) => installed?.includes(p)) }))
       .filter((p) => (all || !p.done || busy === p.name) && words.every((word) => `${group} ${p.name} ${p.about} ${p.packages.join(" ")}`.toLowerCase().includes(word))),
   })).filter((g) => g.programs.length);
+  const list = (programs: (typeof groups)[number]["programs"]) => (
+    <ul className="rows compact">
+      {programs.map(({ name, about, packages, done }) => (
+        <li key={name}><span>{name}<small>{about}</small></span>
+          {done ? <span className="quiet">Installed</span> : <button type="button" disabled={!!busy} onClick={() => void install(name, packages)}>{busy === name ? "Installing" : "Install"}</button>}
+        </li>
+      ))}
+    </ul>
+  );
   const other = words.length > 0 && words.every((word) => /^[a-z0-9][a-z0-9+.:-]*$/.test(word)) && !Object.values(PROGRAMS).flat().some(([, , packages]) => words.every((word) => packages.includes(word)));
   return (
     <Panel title={`Add programs to ${pc.name}`} onClose={onClose}>
@@ -120,16 +131,9 @@ export function Programs({ pc, onClose }: { pc: Pc; onClose: () => void }) {
         <label className="switch"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />Show installed</label>
       </div>
       {!installed ? <p className="quiet"><span className="working" /> Looking at what is installed</p> : groups.map(({ group, programs }) => (
-        <section key={group} className="programs">
-          <h3>{group}</h3>
-          <ul className="rows compact">
-            {programs.map(({ name, about, packages, done }) => (
-              <li key={name}><span>{name}<small>{about}</small></span>
-                {done ? <span className="quiet">Installed</span> : <button type="button" disabled={!!busy} onClick={() => void install(name, packages)}>{busy === name ? "Installing" : "Install"}</button>}
-              </li>
-            ))}
-          </ul>
-        </section>
+        group === MORE && !words.length
+          ? <details key={group} className="programs more"><summary><ChevronDown />More</summary>{list(programs)}</details>
+          : <section key={group} className="programs"><h3>{group}</h3>{list(programs)}</section>
       ))}
       {installed && other && (
         <ul className="rows compact">

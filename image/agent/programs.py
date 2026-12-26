@@ -27,19 +27,26 @@ CODE_SETTINGS = {
     "telemetry.telemetryLevel": "off", "update.mode": "none", "terminal.integrated.gpuAcceleration": "off",
 }
 FIREFOX = "/opt/cloudpc/firefox"
+CARD = "--use-gl=angle --use-angle=gl --ignore-gpu-blocklist"
+GAMES = f"""gpu=({CARD})
+if [ -e /run/cloudpc/card ]; then . /run/cloudpc/card; else gpu+=(--disable-gpu-compositing); fi
+"""
+DRAW = f"""gpu=(--disable-gpu)
+if [ -e /run/cloudpc/card ]; then . /run/cloudpc/card; gpu=({CARD}); fi
+"""
 OWN_COMMAND = {
-    "code": ("code", "/usr/share/code/code", """export DONT_PROMPT_WSL_INSTALL=1
+    "code": ("code", "/usr/share/code/code", DRAW + """export DONT_PROMPT_WSL_INSTALL=1
 data="$HOME/.config/Code/${CLOUDPC_PERSON:-shared}"
 if [ ! -e "$data/User/settings.json" ]; then
   mkdir -p "$data/User"
   cp /usr/local/share/cloudpc/code.json "$data/User/settings.json"
 fi
-exec /usr/bin/code --no-sandbox --disable-gpu --password-store=basic --user-data-dir="$data" --extensions-dir="$HOME/.vscode/extensions" "$@"
+exec /usr/bin/code --no-sandbox "${gpu[@]}" --password-store=basic --user-data-dir="$data" --extensions-dir="$HOME/.vscode/extensions" "$@"
 """),
-    "google-chrome-stable": ("google-chrome", "/usr/bin/google-chrome-stable", """data="$HOME/.config/google-chrome/${CLOUDPC_PERSON:-shared}"
+    "google-chrome-stable": ("google-chrome", "/usr/bin/google-chrome-stable", GAMES + """data="$HOME/.config/google-chrome/${CLOUDPC_PERSON:-shared}"
 pgrep -f -- "--user-data-dir=$data" > /dev/null || rm -f "$data"/Singleton*
 unshare -U true 2> /dev/null || open=(--no-sandbox --test-type)
-exec /usr/bin/google-chrome-stable "${open[@]}" --disable-gpu --disable-smooth-scrolling --hide-crash-restore-bubble --password-store=basic --no-first-run --no-default-browser-check --user-data-dir="$data" "$@"
+exec /usr/bin/google-chrome-stable "${open[@]}" "${gpu[@]}" --disable-smooth-scrolling --hide-crash-restore-bubble --password-store=basic --no-first-run --no-default-browser-check --user-data-dir="$data" "$@"
 """),
 }
 
