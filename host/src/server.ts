@@ -1,5 +1,5 @@
 // Answers web requests, checks who is asking and hands live connections to the rooms.
-import { createReadStream, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, normalize, sep } from "node:path";
 import { createWebSocketStream, WebSocketServer } from "ws";
@@ -281,7 +281,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     if (!id && method === "POST") {
       requireHost(person);
       const { name, rules, own } = await bodyOf(request);
-      return done({ id: await pcs.create(cleanName(name, "My PC"), person.id, rulesFrom(rules ?? {}), own === true) });
+      return done({ id: pcs.plan(cleanName(name, "My PC"), person.id, rulesFrom(rules ?? {}), own === true) });
     }
     if (id === "open" && method === "POST") {
       requireHost(person);
@@ -392,6 +392,10 @@ export function createHost(store = new Store(config.data), canAutostart = false)
       const body = await bodyOf(request);
       const choices = Object.fromEntries(Object.entries(body.choices ?? {}).filter(([, v]) => ["ours", "theirs", "both"].includes(v as string))) as Record<string, MergeChoice>;
       return done(await pcs.applyMerge(id, String(body.id), choices));
+    }
+    if (action === "wall" && method === "GET") {
+      if (!existsSync(pcs.wallFile(id))) throw new Refused(404, "There is no picture.");
+      return void response.writeHead(200, { "content-type": "image/jpeg", "cache-control": "private, max-age=86400" }).end(readFileSync(pcs.wallFile(id)));
     }
     if (action === "saves") {
       const agent = await pcs.on(id);

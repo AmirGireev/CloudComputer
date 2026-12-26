@@ -1,10 +1,11 @@
 // Creates, starts, copies, merges and saves the shared PCs.
-import { randomUUID } from "node:crypto";
-import { appendFileSync, readFileSync, rmSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { freeName } from "../../shared/names.ts";
 import type { FileList, MergeChoice, MergePlan, MergeResult, PcStatus, Rules } from "../../shared/protocol.ts";
+import { isWall, wallOf } from "../../shared/walls.ts";
 import { Agent } from "./agent.ts";
 import { config } from "./config.ts";
 import { docker, DockerError, pipeBetween, pipeInto, pipeOut } from "./docker.ts";
@@ -12,7 +13,7 @@ import { NETWORK, protectNetwork } from "./setup.ts";
 import { secret, shortId, type Store, type StoredPc } from "./store.ts";
 
 const SHARED = /^[ACD] (\/home\/pc|\/usr\/local|\/opt|\/srv)\//;
-const AGENT_VERSION = 8, QUIET = 90_000;
+const AGENT_VERSION = 9, QUIET = 90_000;
 const EXPORT_SKIP = [".cache", ".mozilla", ".config/mozilla", ".config/google-chrome", ".config/accounts", ".config/Code", ".local/share/Trash", ".config/pulse"];
 
 interface Live {
@@ -87,10 +88,16 @@ export class Pcs {
     await Promise.allSettled(Object.values(this.store.state.pcs).filter((pc) => running.includes(container(pc.id))).map((pc) => (pc.twin && !pc.twin.on ? docker(["stop", "-t", "8", container(pc.id)]) : this.on(pc.id, true))));
   }
 
-  async create(name: string, by: string, rules?: Partial<Rules>, own = false) {
+  async create(name: string, by: string) {
+    const id = this.plan(name, by);
+    await this.on(id);
+    return id;
+  }
+
+  plan(name: string, by: string, rules?: Partial<Rules>, own = false) {
     const id = shortId();
     this.add({ id, name, root: id, parent: null, image: own ? "" : this.image(), token: secret(), invite: secret(), createdBy: by, createdAt: Date.now(), rules, ...(own && { own }) });
-    if (!own) await this.on(id);
+    if (!own) this.on(id).catch(() => {});
     return id;
   }
 
@@ -164,6 +171,7 @@ export class Pcs {
       agent = await Agent.open(await port(), pc.token, 45_000);
     }
     if (pc.card) await this.tellCard(pc, agent);
+    await this.learnWall(pc, agent);
     return agent;
   }
 
@@ -206,6 +214,30 @@ export class Pcs {
     this.store.save();
     await docker(["rm", "-f", old]).catch(() => {});
     if (before) await docker(["rmi", before]).catch(() => {});
+  }
+
+  wallFile(id: string) {
+    return join(config.data, `wall-${id}.jpg`);
+  }
+
+  wallAt(pc: StoredPc) {
+    const wall = pc.wall ?? wallOf(pc.id);
+    return isWall(wall) ? `/walls/${wall}.jpg` : `/api/pcs/${pc.id}/wall?${wall}`;
+  }
+
+  // The PC says which background it really has, because somebody can choose another one inside.
+  private async learnWall(pc: StoredPc, agent: Agent) {
+    try {
+      const { name, picture } = await agent.call<{ name: string; picture?: string }>({ op: "wall", name: isWall(pc.wall) ? pc.wall : wallOf(pc.id) }, 10_000);
+      const bytes = picture ? Buffer.from(picture, "base64") : null, wall = bytes ? createHash("sha1").update(bytes).digest("hex").slice(0, 12) : name;
+      if (wall === pc.wall || (!bytes && !isWall(wall))) return;
+      if (bytes) writeFileSync(this.wallFile(pc.id), bytes);
+      pc.wall = wall;
+      this.store.save();
+      this.onChange();
+    } catch (problem) {
+      console.error("the background is not known:", (problem as Error).message);
+    }
   }
 
   private touchedFile(id: string) {
@@ -348,6 +380,7 @@ export class Pcs {
     this.set(id, { status: "busy", note: "Turning off", agent: null });
     this.onGone(id);
     if (pc.own) return this.show(id, false);
+    if (agent) await this.learnWall(pc, agent);
     if (agent) await this.beforeOff(pc, agent);
     if (pc.twin) {
       pc.twin.on = false;
@@ -383,7 +416,7 @@ export class Pcs {
     this.hidden.get(pc.id)?.agent.close();
     for (const command of [["rm", "-f", name], ["rm", "-f", `${name}-old`], ["volume", "rm", `${name}-history`]]) await docker(command).catch(() => {});
     for (const image of [pc.layer, pc.parent && pc.image]) if (image) await docker(["rmi", image]).catch(() => {});
-    rmSync(this.touchedFile(pc.id), { force: true });
+    for (const file of [this.touchedFile(pc.id), this.wallFile(pc.id)]) rmSync(file, { force: true });
     if (pc.parent) await this.live.get(pc.parent)?.agent?.call({ op: "forget", branch: pc.id }).catch(() => {});
   }
 
@@ -419,7 +452,7 @@ export class Pcs {
     } finally {
       this.note(id, "");
     }
-    this.add({ id: copy, name, root: from.root, parent: id, image, token: secret(), invite: "", createdBy: by, createdAt: Date.now() });
+    this.add({ id: copy, name, root: from.root, parent: id, image, token: secret(), invite: "", createdBy: by, createdAt: Date.now(), wall: isWall(from.wall) ? from.wall : wallOf(id) });
     await this.on(copy);
     return copy;
   }

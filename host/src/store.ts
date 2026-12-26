@@ -34,6 +34,7 @@ export interface StoredPc {
   createdAt: number;
   given?: boolean;
   own?: boolean;
+  wall?: string;
   rules?: Partial<Rules>;
   twin?: StoredTwin;
 }

@@ -76,6 +76,7 @@ export interface Pc {
   may: { start: boolean; stop: boolean; copy: boolean; programs: boolean; invite: boolean; screens: number };
   own: boolean;
   given: boolean;
+  wall: string;
   twin: Twin | null;
 }
 

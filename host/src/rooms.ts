@@ -571,7 +571,7 @@ export class Rooms implements Desk {
         start: this.store.mayStart(person, pc), stop: this.mayStop(person, pc), copy: this.store.may(person, pc, "copies"), screens: this.store.screensFor(person, pc),
         programs: this.store.may(person, pc, "programs"), invite: this.store.may(person, pc, "invite"),
       };
-      return { id: pc.id, name: pc.name, root: pc.root, parent: pc.parent, status: live.status, note: live.note, createdBy: pc.createdBy, createdAt: pc.createdAt, screens, rules: this.store.rules(pc), may, own: pc.own === true, given: pc.given === true, twin: person.host ? this.twin(pc) : null };
+      return { id: pc.id, name: pc.name, root: pc.root, parent: pc.parent, status: live.status, note: live.note, createdBy: pc.createdBy, createdAt: pc.createdAt, screens, rules: this.store.rules(pc), may, own: pc.own === true, given: pc.given === true, wall: this.pcs.wallAt(pc), twin: person.host ? this.twin(pc) : null };
     });
     const invites = Object.fromEntries(visible.filter((pc) => !pc.parent && this.store.may(person, pc, "invite")).map((pc) => [pc.id, pc.invite]));
     return { t: "state", me: person.id, people, pcs, invites, sharing: person.host ? this.sharing() : null, settings: person.host ? this.settings() : null, helper: this.helper(person.id) };

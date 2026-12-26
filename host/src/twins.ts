@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
 import { pipeline } from "node:stream/promises";
 import type { Twin } from "../../shared/protocol.ts";
+import { isWall, wallOf } from "../../shared/walls.ts";
 import type { Agent } from "./agent.ts";
 import { finished, start } from "./docker.ts";
 import type { Peers } from "./peers.ts";
@@ -196,7 +197,7 @@ export class Twins {
     });
     const id = shortId();
     this.pcs.add({
-      id, name: cleanName(answer.name, "Shared PC"), root: id, parent: null, image, token: secret(), invite: secret(), createdBy: by, createdAt: Date.now(),
+      id, name: cleanName(answer.name, "Shared PC"), root: id, parent: null, image, token: secret(), invite: secret(), createdBy: by, createdAt: Date.now(), ...(isWall(answer.wall) && { wall: answer.wall }),
       twin: { id: twin, owner: key, me, members: answer.members, seen: {}, book: "", top: 0, at: 0, first: true },
     });
     this.joining.delete(twin);
@@ -272,7 +273,7 @@ export class Twins {
       this.personFor(pc, key);
       this.tellMembers(pc, key);
       this.onChange();
-      tell({ name: pc.name, members: pc.twin!.members });
+      tell({ name: pc.name, members: pc.twin!.members, wall: isWall(pc.wall) ? pc.wall : wallOf(pc.id) });
       return void this.say(key);
     }
     if (m.op === "state") {

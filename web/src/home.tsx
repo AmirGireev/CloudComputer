@@ -11,7 +11,6 @@ import { Face, Panel, useTask } from "./parts.tsx";
 import { AppSettings, PcSettings, RuleFields } from "./rules.tsx";
 import { bridge } from "./share.ts";
 import { elsewhere, joinThere, ShareTwin, StaleTwin, twinText } from "./twin.tsx";
-import { coverOf } from "./walls.ts";
 
 export function Home({ go }: { go: (path: string) => void }) {
   const { state } = useLive();
@@ -151,7 +150,7 @@ function Branch(props: { pc: Pc; go: (path: string) => void; onRemove: (pc: Pc) 
   const words = pc.own ? (on ? (here.length ? "" : "Shown, nobody here") : "Not shown") : pc.given && !on ? "Handed over" : locked ? "Off. Ask the host to turn it on." : { on: here.length ? "" : "On, nobody here", off: there ? "" : "Off", starting: "Starting", busy: pc.note, error: pc.note || "Could not start" }[pc.status];
   return (<>
     <li className={pc.parent ? "pc copy-of" : "pc"} data-status={pc.status}>
-      <button type="button" className="glass" disabled={locked || !!busy} onClick={open} aria-label={`Open ${pc.name}`} style={{ backgroundImage: coverOf(pc.id) }}>
+      <button type="button" className="glass" disabled={locked || !!busy} onClick={open} aria-label={`Open ${pc.name}`} style={{ backgroundImage: `url("${pc.wall}")` }}>
         {picture && on ? <img src={picture} alt="" /> : pc.status === "starting" && <span className="working" />}
       </button>
       <div className="about">
@@ -184,7 +183,11 @@ function NewPc({ linux, onClose, go }: { linux: boolean; onClose: () => void; go
     <Panel title="New PC" onClose={onClose}>
       <form onSubmit={(e) => {
         e.preventDefault();
-        void run("new", async () => go(`/pc/${(await api<{ id: string }>("POST", "pcs", { name, own, rules })).id}`));
+        void run("new", async () => {
+          const { id } = await api<{ id: string }>("POST", "pcs", { name, own, rules });
+          onClose();
+          go(`/pc/${id}`);
+        });
       }}>
         {bridge && linux && (
           <div className="choice" role="radiogroup" aria-label="Kind of PC">
@@ -194,7 +197,7 @@ function NewPc({ linux, onClose, go }: { linux: boolean; onClose: () => void; go
         )}
         <label>Name<input data-first value={name} maxLength={40} placeholder={own ? "My Windows PC" : "Web shop"} onChange={(e) => setName(e.target.value)} /></label>
         <RuleFields rules={rules} own={own} onChange={setRules} />
-        <footer><button type="submit" className="main" disabled={!!busy}>{busy ? "Starting" : "Create PC"}</button></footer>
+        <footer><button type="submit" className="main" disabled={!!busy}>Create PC</button></footer>
       </form>
     </Panel>
   );
