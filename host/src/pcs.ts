@@ -1,5 +1,7 @@
 // Creates, starts, copies, merges and saves the shared PCs.
 import { randomUUID } from "node:crypto";
+import { appendFileSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { MergeChoice, MergePlan, MergeResult, PcStatus } from "../../shared/protocol.ts";
@@ -10,7 +12,7 @@ import { NETWORK, protectNetwork } from "./setup.ts";
 import { secret, shortId, type Store, type StoredPc } from "./store.ts";
 
 export const SHARED = /^[ACD] (\/home\/pc|\/usr\/local|\/opt|\/srv)\//;
-const AGENT_VERSION = 6, QUIET = 90_000;
+const AGENT_VERSION = 7, QUIET = 90_000;
 const EXPORT_SKIP = [".cache", ".mozilla", ".config/mozilla", ".config/google-chrome", ".config/accounts", ".config/Code", ".local/share/Trash", ".config/pulse"];
 
 interface Live {
@@ -50,10 +52,12 @@ export class Pcs {
   private merges = new Map<string, PendingMerge>();
   private readonly store: Store;
   private readonly image: () => string;
+  private readonly card: () => Promise<string[]>;
 
-  constructor(store: Store, image: () => string) {
+  constructor(store: Store, image: () => string, card: () => Promise<string[]> = async () => []) {
     this.store = store;
     this.image = image;
+    this.card = card;
     for (const id of Object.keys(store.state.pcs)) this.live.set(id, { status: "off", note: "", agent: null });
   }
 
@@ -128,20 +132,92 @@ export class Pcs {
 
   private async raise(pc: StoredPc) {
     const name = container(pc.id);
-    const known = (await docker(["ps", "-a", "--filter", `name=^${name}$`, "--format", "{{.State}}"])).trim();
+    const stateOf = async (name: string) => (await docker(["ps", "-a", "--filter", `name=^${name}$`, "--format", "{{.State}}"])).trim();
+    let known = await stateOf(name);
+    if (!known && (await stateOf(`${name}-old`))) {
+      await docker(["rename", `${name}-old`, name]);
+      known = "exited";
+    }
     await this.protect();
+    const wanted = await this.wantsCard(pc);
     if (known !== "running") {
-      if (known) {
+      if (known && wanted && !pc.card) await this.rebuild(pc, true).catch((problem) => console.error("no graphics card for this PC:", problem.message));
+      if (!known) await this.first(pc, wanted);
+      else {
         await this.limit(pc.id, false);
-        await docker(["start", name]);
-      } else await docker(this.runArguments(pc));
+        await docker(["start", name]).catch(async (problem) => {
+          if (!pc.card) throw problem;
+          await this.rebuild(pc, false);
+        });
+      }
     }
     const port = async () => Number(/127\.0\.0\.1:(\d+)/.exec(await docker(["port", name, "7000/tcp"]))?.[1]);
-    const agent = await Agent.open(await port(), pc.token, 45_000);
-    if (agent.version === AGENT_VERSION) return agent;
-    agent.close();
-    await docker(["restart", "-t", "8", name]);
-    return Agent.open(await port(), pc.token, 45_000);
+    let agent = await Agent.open(await port(), pc.token, 45_000);
+    if (agent.version !== AGENT_VERSION) {
+      agent.close();
+      await docker(["restart", "-t", "8", name]);
+      agent = await Agent.open(await port(), pc.token, 45_000);
+    }
+    if (pc.card) await this.tellCard(pc, agent);
+    return agent;
+  }
+
+  private async wantsCard(pc: StoredPc) {
+    const { card, cardPicture } = this.store.rules(pc);
+    return (card || cardPicture) && (await this.card()).length > 0;
+  }
+
+  private async first(pc: StoredPc, card: boolean) {
+    await docker(await this.runArguments(pc, card)).catch(async (problem) => {
+      if (!card) throw problem;
+      await docker(["rm", "-f", container(pc.id)]);
+      card = false;
+      await docker(await this.runArguments(pc, card));
+    });
+    pc.card = card;
+    this.store.save();
+  }
+
+  // Docker cannot give a card to a PC that exists, so the PC moves into a new container with everything that is in it.
+  private async rebuild(pc: StoredPc, card: boolean) {
+    const name = container(pc.id), old = `${name}-old`, before = pc.layer, layer = `cloudpc/layer:${pc.id}-${Date.now().toString(36)}`;
+    this.set(pc.id, { note: card ? "Adding the graphics card, once" : "Going on without the graphics card" });
+    await docker(["rm", "-f", old]).catch(() => {});
+    const diff = await docker(["diff", name]);
+    await docker(["commit", name, layer]);
+    await docker(["rename", name, old]);
+    try {
+      await docker(await this.runArguments({ ...pc, layer }, card));
+    } catch (problem) {
+      await docker(["rm", "-f", name]).catch(() => {});
+      await docker(["rename", old, name]);
+      await docker(["rmi", layer]).catch(() => {});
+      throw problem;
+    } finally {
+      this.set(pc.id, { note: "" });
+    }
+    appendFileSync(this.touchedFile(pc.id), `${diff}\n`);
+    Object.assign(pc, { layer, card });
+    this.store.save();
+    await docker(["rm", "-f", old]).catch(() => {});
+    if (before) await docker(["rmi", before]).catch(() => {});
+  }
+
+  private touchedFile(id: string) {
+    return join(config.data, `touched-${id}.txt`);
+  }
+
+  async touched(id: string) {
+    let before = "";
+    try {
+      before = readFileSync(this.touchedFile(id), "utf8");
+    } catch {}
+    return `${before}${await docker(["diff", container(id)])}`;
+  }
+
+  private async tellCard(pc: StoredPc, agent: Agent) {
+    const { card, cardPicture } = this.store.rules(pc);
+    await agent.call({ op: "card", programs: card, picture: cardPicture }, 60_000).catch((problem) => console.error("the graphics card is not used:", problem.message));
   }
 
   quiet(id: string): Promise<Agent> {
@@ -232,7 +308,10 @@ export class Pcs {
   }
 
   async applyLimits(root: string) {
-    await Promise.all([...this.live].filter(([id, l]) => l.agent && this.get(id).root === root).map(([id]) => this.limit(id, true)));
+    await Promise.all([...this.live].filter(([id, l]) => l.agent && this.get(id).root === root).map(async ([id, l]) => {
+      await this.limit(id, true);
+      if (this.get(id).card) await this.tellCard(this.get(id), l.agent!);
+    }));
   }
 
   private async limit(id: string, inUse: boolean) {
@@ -247,15 +326,15 @@ export class Pcs {
     return this.guarding;
   }
 
-  private runArguments(pc: StoredPc) {
+  private async runArguments(pc: StoredPc, card: boolean) {
     const { memoryGb, cpus } = this.store.rules(pc);
     const limits = ["--memory", `${memoryGb}g`, "--memory-swap", `${memoryGb * 2}g`, "--cpus", String(cpus), "--pids-limit", "3000", "--shm-size", "1g", "--security-opt", `seccomp=${config.image}/seccomp.json`];
     return [
-      "run", "-d", "--init", "--name", container(pc.id), "--hostname", "cloud-pc", "--label", "cloudpc", "--network", NETWORK, ...limits,
+      "run", "-d", "--init", "--name", container(pc.id), "--hostname", "cloud-pc", "--label", "cloudpc", "--network", NETWORK, ...limits, ...(card ? await this.card() : []),
       "--cap-drop", "NET_RAW", "--cap-drop", "MKNOD", "-p", "127.0.0.1::7000", "-e", `CLOUDPC_TOKEN=${pc.token}`, "-e", `CLOUDPC_ID=${pc.id}`,
       "-e", `TZ=${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
       "--mount", `type=bind,source=${config.image}/agent,target=/opt/cloudpc/agent,readonly`,
-      "--mount", `type=volume,source=${container(pc.id)}-history,target=/var/lib/cloudpc/history,volume-nocopy`, pc.image,
+      "--mount", `type=volume,source=${container(pc.id)}-history,target=/var/lib/cloudpc/history,volume-nocopy`, pc.layer ?? pc.image,
     ];
   }
 
@@ -288,7 +367,10 @@ export class Pcs {
     await this.onRemove(pc);
     this.hidden.get(id)?.agent.close();
     await docker(["rm", "-f", container(id)]).catch(() => {});
+    await docker(["rm", "-f", `${container(id)}-old`]).catch(() => {});
     await docker(["volume", "rm", `${container(id)}-history`]).catch(() => {});
+    if (pc.layer) await docker(["rmi", pc.layer]).catch(() => {});
+    rmSync(this.touchedFile(id), { force: true });
     if (pc.parent) await docker(["rmi", pc.image]).catch(() => {});
     if (pc.parent) await this.live.get(pc.parent)?.agent?.call({ op: "forget", branch: id }).catch(() => {});
     delete this.store.state.pcs[id];
@@ -350,7 +432,7 @@ export class Pcs {
     const merge = randomUUID();
     const folder = `/var/lib/cloudpc/merge-${merge}`;
     const from = container(id), to = container(into);
-    const [diff, before] = await Promise.all([docker(["diff", from]), target.call<string[]>({ op: "mergedBefore", branch: id })]);
+    const [diff, before] = await Promise.all([this.touched(id), target.call<string[]>({ op: "mergedBefore", branch: id })]);
     const touched = diff.split("\n").filter((line) => SHARED.test(line)).map((line) => line.slice(2));
     const { changed, gone } = await branch.call<{ changed: string[]; gone: string[] }>({ op: "changed", paths: [...new Set([...touched, ...before])] }, 120_000);
     const paths = [...changed, ...gone];

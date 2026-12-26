@@ -1,17 +1,28 @@
 # Builds the Linux desktop that every Cloud-PC starts from.
 FROM debian:trixie-slim AS system
 RUN rm -f /etc/apt/apt.conf.d/docker-clean \
+    && sed -i '/share\/man/d' /etc/dpkg/dpkg.cfg.d/* \
     && apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --reinstall coreutils bash grep sed tar gzip findutils util-linux \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     tigervnc-standalone-server xfwm4 xfce4-panel xfdesktop4 xfce4-settings xfce4-terminal thunar gvfs mousepad ristretto \
-    orchis-gtk-theme numix-icon-theme-circle librsvg2-common xfce4-whiskermenu-plugin xfce4-docklike-plugin xarchiver thunar-archive-plugin \
-    fonts-inter fonts-dejavu-core fonts-liberation fonts-noto-color-emoji \
+    orchis-gtk-theme numix-icon-theme-circle librsvg2-common xfce4-whiskermenu-plugin xfce4-docklike-plugin xarchiver thunar-archive-plugin unar 7zip \
+    xfce4-taskmanager tumbler ffmpegthumbnailer vlc \
+    fonts-inter fonts-dejavu-core fonts-liberation fonts-noto-color-emoji fonts-crosextra-carlito fonts-crosextra-caladea \
     dbus dbus-x11 xauth x11-utils x11-xserver-utils xclip xdg-utils xdg-user-dirs \
     python3 python3-xlib python3-gi python3-pil \
-    gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly gstreamer1.0-x gstreamer1.0-pulseaudio gir1.2-gst-plugins-base-1.0 \
+    gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly gstreamer1.0-plugins-bad gstreamer1.0-x gstreamer1.0-pulseaudio gir1.2-gst-plugins-base-1.0 \
     pulseaudio pulseaudio-utils \
     sudo git curl wget nano less zip unzip xz-utils procps htop iptables ca-certificates \
+    gh openssh-client iputils-ping vim file tree jq sqlite3 man-db manpages bash-completion \
     && rm -rf /var/cache/apt/archives/*.deb
+
+FROM system AS made
+COPY desktop.c icons.py /made/
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-unsafe-io gcc libc6-dev libgtk-3-dev yaru-theme-icon \
+    && gcc -shared -fPIC -O2 -Wall /made/desktop.c -o /made/desktop.so $(pkg-config --cflags --libs gtk+-3.0) -ldl \
+    && python3 /made/icons.py /made/icons
 
 FROM system AS programs
 COPY agent/programs.py /opt/cloudpc/agent/programs.py
@@ -28,6 +39,8 @@ RUN useradd -m -u 1000 -c 'Cloud-PC' -s /bin/bash pc \
     && echo 'pc ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/pc \
     && mkdir -p /opt/cloudpc /var/lib/cloudpc
 COPY look.py menu.svg session.sh /opt/cloudpc/
+COPY --from=made /made/desktop.so /opt/cloudpc/desktop.so
+COPY --from=made /made/icons /usr/share/icons/CloudPC
 COPY firefox/ /opt/cloudpc/firefox/
 COPY xfce/ /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/
 COPY gtk.css /usr/share/themes/CloudPC/gtk-3.0/gtk.css

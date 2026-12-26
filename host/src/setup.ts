@@ -3,11 +3,13 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import type { Setup } from "../../shared/protocol.ts";
+import type { Card, Setup } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
 import { docker, dockerFolder, finished, start } from "./docker.ts";
 
 export const NETWORK = "cloudpc";
+export const CARD = ["--device", "/dev/dxg", "-v", "/usr/lib/wsl:/usr/lib/wsl:ro"];
+export const NVIDIA = ["--gpus", "all", "-e", "NVIDIA_DRIVER_CAPABILITIES=all"];
 const WAKE_TIME = 180_000;
 const PRIVATE_NETWORKS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10"];
 
@@ -31,6 +33,9 @@ export class SetupState {
   state: Setup = { docker: "checking", image: "missing", progress: 0, step: "" };
   onChange = () => {};
   most = { memoryGb: 0, cpus: 0 };
+  card: Card = { name: "", picture: false };
+  private cardArguments: string[] = [];
+  private looking: Promise<void> | null = null;
   private building = false;
   private wokenAt = 0;
 
@@ -52,8 +57,31 @@ export class SetupState {
     try {
       await docker(["image", "inspect", this.image, "--format", "ok"]);
       this.set({ image: "ready", progress: 1, step: "" });
+      this.lookForCard();
     } catch {
       if (this.state.image !== "failed") this.set({ image: "missing" });
+    }
+  }
+
+  private lookForCard() {
+    if (process.platform === "win32") this.looking ??= this.findCard();
+  }
+
+  async cardOptions() {
+    await this.looking;
+    return this.cardArguments;
+  }
+
+  private async findCard() {
+    for (const args of [[...NVIDIA, ...CARD], CARD]) {
+      const look = ["run", "--rm", "--network", "none", ...args, "--mount", `type=bind,source=${config.image}/agent,target=/opt/cloudpc/agent,readonly`, "-e", "PYTHONDONTWRITEBYTECODE=1", "--entrypoint", "python3", this.image, "/opt/cloudpc/agent/card.py", "found"];
+      const text = await docker(look).catch(() => "");
+      if (!text.startsWith("{")) continue;
+      const card = JSON.parse(text) as Card;
+      if (!card.name) continue;
+      this.card = card;
+      this.cardArguments = args;
+      return this.onChange();
     }
   }
 
@@ -89,6 +117,7 @@ export class SetupState {
     try {
       await finished(child);
       this.set({ image: "ready", progress: 1, step: "" });
+      this.lookForCard();
     } catch (problem) {
       this.set({ image: "failed", step: (problem as Error).message.split("\n").slice(-6).join("\n") });
     } finally {
