@@ -47,6 +47,7 @@ const limit = setTimeout(() => (show(), late(new Error("The whole test took too 
 async function check() {
   one = await step("create a PC with files and a program", async () => {
     const { id } = await a.guest.api("POST", "pcs", { name: "Team" });
+    await a.host.pcs.on(id);
     one = id;
     inside(id, "cd ~/Desktop && echo first > plan.txt && head -c 30000000 /dev/urandom > big.bin && mkdir -p empty 'deep er/more' && echo ü > 'deep er/more/ä.txt' && ln -s plan.txt link && echo 'echo hi' | sudo tee /usr/local/bin/tool >/dev/null && sudo chmod +x /usr/local/bin/tool && mkdir -p ~/.cache/x && echo no > ~/.cache/x/y");
     if (!offline) assert.deepEqual((await a.guest.api("POST", `pcs/${id}/programs`, { packages: ["sl"] })).failed, []);

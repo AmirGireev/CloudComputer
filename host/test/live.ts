@@ -48,7 +48,11 @@ try {
     assert.equal((await ann.request("GET", `/host?key=${host.store.state.hostKey}`)).status, 303);
     assert.equal((await ann.api("GET", "me")).host, true);
   });
-  pc = await step("create a PC", async () => (await ann.api("POST", "pcs", { name: "Team" })).id);
+  pc = await step("create a PC", async () => {
+    const { id } = await ann.api("POST", "pcs", { name: "Team" });
+    await host.pcs.on(id);
+    return id;
+  });
   await step("invite: guest joins, stranger stays out", async () => {
     const { link } = await ann.api("GET", `pcs/${pc}/link`);
     assert.match(link, new RegExp(`^${base}/join/`));
@@ -451,7 +455,7 @@ E`);
         upload.write(part, () => setTimeout(() => upload.destroy(), 300));
       });
       assert.equal((await ben.request("PUT", path("stopped"), part as any)).status, 200);
-      assert.match(inside(pc, "ls -A ~/.cache"), /incoming/);
+      await until("the unfinished upload", () => /incoming/.test(inside(pc, "ls -A ~/.cache")), 5000);
       assert.equal((await ben.request("DELETE", path("stopped"))).status, 200);
       await wait(1200);
       assert.equal(inside(pc, "ls -A ~ ~/.cache | grep 'broken\\|incoming' || echo none"), "none\n");
