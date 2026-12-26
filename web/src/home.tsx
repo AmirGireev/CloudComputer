@@ -227,7 +227,7 @@ function SetupSteps({ setup, onBuild, onWake }: { setup: Setup; onBuild: () => v
         </>
       ) : (
         <>
-          <p>This downloads the Linux desktop that every PC starts from. It needs about 6 GB of space and several minutes, but only this one time.</p>
+          <p>This downloads the Linux desktop that every PC starts from. It needs about 7 GB of space and several minutes, but only this one time.</p>
           <button type="button" className="main" onClick={onBuild}>Set up Linux</button>
         </>
       )}

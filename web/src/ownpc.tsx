@@ -20,7 +20,7 @@ function Choose({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   const show = (source?: Source) => run(source?.id ?? "show", async () => {
     try {
       await share.start(pc.id, source);
-      onClose();
+      if (!source) onClose();
     } catch (problem) {
       if ((problem as Error).name !== "NotAllowedError") throw new Error(errorText(problem));
     }
@@ -53,7 +53,7 @@ function Showing({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   const others = state!.people.filter((person) => person.id !== state!.me && !/^(ai|pc)-/.test(person.id) && (person.online || own?.allowed.includes(person.id)));
   return (
     <Panel title="Your PC is shown" onClose={onClose}>
-      <p>Everyone on {pc.name} can see: {active.title}</p>
+      <p>Everyone on {pc.name} can see: {active.title}. Click your PC in the row to come back here.</p>
       {active.steer ? (
         <fieldset>
           <legend>Who may use your mouse and keyboard</legend>

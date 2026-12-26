@@ -8,7 +8,7 @@ Everyone gets their own screen on the same machine, or works together on one scr
 
 ## Start
 
-**Windows app:** run `Cloud-PC-Setup.exe` from the [latest release](https://github.com/AmirGireev/CloudComputer/releases/latest). It opens in its own window, starts [Docker Desktop](https://www.docker.com/products/docker-desktop/) for you, or shows where to get it. The first time, click **Set up Linux**. It downloads about 1.5 GB once, needs about 6 GB of space and takes 10 to 30 minutes, longest if Docker stores its data on a hard disk.
+**Windows app:** run `Cloud-PC-Setup.exe` from the [latest release](https://github.com/AmirGireev/CloudComputer/releases/latest). It opens in its own window, starts [Docker Desktop](https://www.docker.com/products/docker-desktop/) for you, or shows where to get it. The first time, click **Set up Linux**. It downloads about 1.8 GB once, needs about 7 GB of space and takes 10 to 30 minutes, longest if Docker stores its data on a hard disk.
 
 Close the window and the PCs keep running. Open or quit Cloud-PC with its symbol next to the clock.
 
