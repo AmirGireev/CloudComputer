@@ -1,7 +1,9 @@
-# Gives every extra screen of a person its own menu bar, dock and wallpaper.
+# Gives every extra screen of a person its own dock and wallpaper.
 import asyncio
 import os
 import re
+
+import looks
 
 CONFIG = "/home/pc/.config/xfce4"
 SAVED = f"{CONFIG}/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
@@ -20,35 +22,24 @@ def forget():
             out.write(clean)
 
 
-def bar(number, monitor):
-    yield f"/panels/panel-{number}/output-name", "string", monitor
-    yield f"/panels/panel-{number}/position-locked", "bool", "true"
-
-
 def settings(monitor):
-    bars, plugins, output = 2 * monitor + 1, 10 * monitor, f"VNC-{monitor}"
-    yield from bar(bars, output)
-    yield f"/panels/panel-{bars}/position", "string", "p=6;x=0;y=0"
-    yield f"/panels/panel-{bars}/length", "double", "100"
-    yield f"/panels/panel-{bars}/size", "uint", "30"
-    yield f"/panels/panel-{bars}/icon-size", "uint", "20"
-    yield f"/panels/panel-{bars}/plugin-ids", "int", *(str(plugins + n) for n in (2, 4, 6, 7))
-    yield from bar(bars + 1, output)
-    yield f"/panels/panel-{bars + 1}/position", "string", "p=10;x=0;y=0"
-    yield f"/panels/panel-{bars + 1}/length", "double", "1"
-    yield f"/panels/panel-{bars + 1}/length-adjust", "bool", "true"
-    yield f"/panels/panel-{bars + 1}/size", "uint", "64"
-    yield f"/panels/panel-{bars + 1}/icon-size", "uint", "42"
-    yield f"/panels/panel-{bars + 1}/plugin-ids", "int", str(plugins + 3)
-    for number, name in ((2, "whiskermenu"), (3, "docklike"), (4, "separator"), (6, "clock"), (7, "separator")):
+    corner, dock, plugins = 2 * monitor + 1, 2 * monitor + 2, 10 * monitor
+    yield f"/panels/panel-{corner}/output-name", "string", f"VNC-{monitor}"
+    for name, (kind, value) in looks.CORNER.items():
+        yield f"/panels/panel-{corner}/{name}", kind, value
+    yield f"/panels/panel-{corner}/plugin-ids", "int", str(plugins + 6)
+    yield f"/panels/panel-{dock}/output-name", "string", f"VNC-{monitor}"
+    yield f"/panels/panel-{dock}/position-locked", "bool", "true"
+    yield f"/panels/panel-{dock}/position", "string", "p=10;x=0;y=0"
+    yield f"/panels/panel-{dock}/length", "double", "1"
+    yield f"/panels/panel-{dock}/length-adjust", "bool", "true"
+    yield f"/panels/panel-{dock}/size", "uint", "64"
+    yield f"/panels/panel-{dock}/icon-size", "uint", "42"
+    yield f"/panels/panel-{dock}/plugin-ids", "int", *(str(plugins + n) for n in (2, 3))
+    for number, name in ((2, "whiskermenu"), (3, "docklike"), (6, "clock")):
         yield f"/plugins/plugin-{plugins + number}", "string", name
-    yield f"/plugins/plugin-{plugins + 4}/expand", "bool", "true"
-    yield f"/plugins/plugin-{plugins + 4}/style", "uint", "0"
-    yield f"/plugins/plugin-{plugins + 7}/style", "uint", "0"
-    yield f"/plugins/plugin-{plugins + 6}/mode", "uint", "2"
-    yield f"/plugins/plugin-{plugins + 6}/digital-layout", "uint", "3"
-    yield f"/plugins/plugin-{plugins + 6}/digital-time-format", "string", "%a %d. %b  %H:%M"
-    yield f"/plugins/plugin-{plugins + 6}/digital-time-font", "string", "Inter Medium 10"
+    for name, (kind, value) in looks.CLOCK.items():
+        yield f"/plugins/plugin-{plugins + 6}/{name}", kind, value
 
 
 def own_file(path, text):
