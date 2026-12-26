@@ -26,11 +26,13 @@ npm start
 - **Try things in a copy.** A copy has all files and programs. Bringing it back explains in plain words what is different: the sentences that changed in a document, the cells in a table, both versions of a picture, new programs by name. It only asks when both sides changed the same place. You can decide for each file or for all at once. Settings and logs of programs stay as they are. Two copies can be merged with each other too, and every merge can be undone.
 - **Go back in time.** The PC saves itself every 5 minutes when something changed. **History** shows the moments with a picture and what would change. Going back can be undone as well.
 - **More screens.** **Add screen** gives you up to four. They lie on one pile at the bottom, point at it to choose. **Others can only watch** counts for one screen at a time. The whole row can be folded away.
+- **Your own computer as a screen.** **My own PC** shows your real computer, or one window of it, to the others on the PC. At first they only watch. From the Windows app you can let single people use your mouse and keyboard, and one click ends it. In a normal browser others can only watch.
 - **Watch and work side by side.** Drag any screen out of the bottom row. It becomes a small live window, or a window of its own for your second monitor.
 - **Phone.** The same link works on a phone, with its own layout and keyboard.
-- **Tools for coding.** VS Code, Node.js, Python and Git are installed, with [ArtCraft](https://getartcraft.com) programs for documents, spreadsheets, slides and PDF files. Chrome is installed too. Firefox, Java, C and C++, Go, Rust, PHP and more are one click away, and so are the apps of Claude and ChatGPT. Gemini has no Linux app, so it opens in a Chrome window of its own.
-- **Find everything.** The magnifying glass at the bottom searches all installed programs.
-- **Files.** Upload and download files or whole folders, or drag them in.
+- **Tools for coding.** VS Code, Node.js, Python, Git, the GitHub command line and SSH are installed, with [ArtCraft](https://getartcraft.com) programs for documents, spreadsheets, slides and PDF files. Chrome, VLC and a program for ZIP, RAR and 7z are installed too. Firefox, Java, C and C++, Go, Rust, PHP and more are one click away, and so are the apps of Claude and ChatGPT. Gemini has no Linux app, so it opens in a Chrome window of its own.
+- **Find everything.** The magnifying glass at the bottom searches all installed programs and your files.
+- **Files.** Upload and download files or whole folders, or drag them in. Drag a file from the desktop of the PC out of the picture to save it on your computer, or onto another screen in the row.
+- **Graphics card.** If the computer of the host has a suitable card, the host can switch on **Use graphics card** for a PC. Browser games and 3D pages run smoothly then. The card can also send the picture, which takes work off the processor.
 - **Work without the host.** Under **Invite** the host can allow people to turn a PC on. The host's computer and Cloud-PC still have to run, so there is a setting to start it with Windows.
 - **One PC on several computers.** Give a friend a one-time code, and the PC is on their computer too. Either of you can start it, even when the other computer is off.
 - **Hand it over.** A one-time link moves a whole PC to someone else's Cloud-PC. Or save it as a file and open that somewhere else.
@@ -38,7 +40,7 @@ npm start
 
 ## Ask an AI
 
-Claude, ChatGPT or Gemini can do a task in the PC, on its own screen that everyone can watch. Each person uses their own key from [Anthropic](https://platform.claude.com/settings/keys), [OpenAI](https://platform.openai.com/api-keys) or [Google](https://aistudio.google.com/apikey) and pays that company for it.
+Claude, ChatGPT or Gemini can do a task in the PC, on its own screen that everyone can watch. Tick **Work on my screen** and it works on yours, with its own mouse pointer. Each person uses their own key from [Anthropic](https://platform.claude.com/settings/keys), [OpenAI](https://platform.openai.com/api-keys) or [Google](https://aistudio.google.com/apikey) and pays that company for it.
 
 - The key stays in the memory of the host program. It is never written to disk, never gets into the shared PC and is gone when Cloud-PC closes. The person who runs Cloud-PC could still read it, so use it only on a host you trust.
 - You see the approximate cost, set a limit (50 cents by default) and can stop the AI at any time.
@@ -56,7 +58,7 @@ Nobody but your own computer, until you change it under **Invite**.
 | My home network | Devices on the same Wi-Fi with the link | Plain http, so no sound and a simpler picture |
 | The internet | Anyone with the link | Temporary Cloudflare address, starts only when you turn it on |
 
-A shared PC cannot reach your files, your computer or your home network, only the internet. Everyone with the link has full rights inside the shared PC, so send it only to people you trust, and do not sign in to important accounts there. Guests can fill your disk or use your internet connection.
+A shared PC cannot reach your files, your computer or your home network, only the internet. The one exception is **My own PC**: whoever you allow to control your whole screen there can do what you can do on it, until you stop. Everyone with the link has full rights inside the shared PC, so send it only to people you trust, and do not sign in to important accounts there. Guests can fill your disk or use your internet connection.
 
 ## One PC on several computers
 
@@ -113,7 +115,7 @@ npm run test:live
 ## Limits
 
 - Linux only, Windows programs do not run.
-- No graphics card inside the PC, so 3D games and long HD videos are slow.
+- Without **Use graphics card**, 3D games and long HD videos are slow. The switch needs Docker Desktop on Windows and was tested with an NVIDIA card.
 - The PC is only reachable while a computer that has it is on and Cloud-PC runs.
 - Everyone who opens VS Code needs about 1 GB of memory.
-- PCs made with an older version keep their programs. New ones can be added with one click.
+- PCs made with an older version keep their programs and icons. New programs can be added with one click.
