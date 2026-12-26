@@ -2,7 +2,7 @@
 import { EventEmitter } from "node:events";
 import { connect, type Socket } from "node:net";
 
-const HEAD = 6;
+const HEAD = 6, MOST = 64 * 1024 * 1024;
 
 export function frame(message: object) {
   const body = Buffer.from(JSON.stringify(message));
@@ -24,8 +24,11 @@ export class Splitter {
     this.parts.push(part);
     this.size += part.length;
     if (this.size < HEAD) return;
-    let all = this.join();
-    if (this.size < HEAD + all.readUInt32BE(0)) return;
+    if (this.parts[0]!.length < HEAD) this.parts = [Buffer.concat(this.parts)];
+    const need = HEAD + this.parts[0]!.readUInt32BE(0);
+    if (need > MOST) throw new Error("the PC sent too much at once");
+    if (this.size < need) return;
+    let all = this.parts.length > 1 ? Buffer.concat(this.parts) : this.parts[0]!;
     while (all.length >= HEAD) {
       const end = HEAD + all.readUInt32BE(0);
       if (all.length < end) break;
@@ -35,13 +38,20 @@ export class Splitter {
     this.parts = all.length ? [all] : [];
     this.size = all.length;
   }
+}
 
-  private join() {
-    if (this.parts.length > 1 && this.parts[0]!.length < HEAD) this.parts = [Buffer.concat(this.parts)];
-    const need = HEAD + this.parts[0]!.readUInt32BE(0);
-    if (this.parts.length > 1 && this.size >= need) this.parts = [Buffer.concat(this.parts)];
-    return this.parts[0]!;
-  }
+// People have full rights inside a PC, so what comes out of it may be anything and must not stop the host.
+function listen(socket: Socket, onFrame: (kind: number, screen: number, body: Buffer) => void) {
+  const splitter = new Splitter(onFrame);
+  socket.on("data", (part: Buffer) => {
+    try {
+      splitter.push(part);
+    } catch (problem) {
+      console.error("a PC sent something unreadable:", (problem as Error).message);
+      socket.destroy();
+    }
+  });
+  socket.on("error", () => {});
 }
 
 interface AgentEvents {
@@ -61,7 +71,7 @@ export class Agent extends EventEmitter<AgentEvents> {
     super();
     this.token = token;
     this.socket = socket;
-    const splitter = new Splitter((kind, screen, body) => {
+    listen(socket, (kind, screen, body) => {
       if (kind !== 0) return void this.emit("media", kind, screen, body);
       const message = JSON.parse(body.toString());
       if (message.op !== "reply") return void this.emit("message", message);
@@ -71,8 +81,6 @@ export class Agent extends EventEmitter<AgentEvents> {
       else call?.done(message.result);
     });
     socket.setNoDelay(true);
-    socket.on("data", (part: Buffer) => splitter.push(part));
-    socket.on("error", () => {});
     socket.on("close", () => {
       for (const call of this.waiting.values()) call.fail(new Error("the PC stopped answering"));
       this.waiting.clear();
@@ -135,12 +143,10 @@ export class Agent extends EventEmitter<AgentEvents> {
   unpack(folder: string) {
     const socket = connect({ port: this.socket.remotePort!, host: "127.0.0.1", allowHalfOpen: true });
     const done = new Promise<void>((done, fail) => {
-      const splitter = new Splitter((_kind, _screen, body) => {
+      listen(socket, (_kind, _screen, body) => {
         const { error } = JSON.parse(body.toString());
         error ? fail(new Error(error)) : done();
       });
-      socket.on("data", (part: Buffer) => splitter.push(part));
-      socket.on("error", () => {});
       socket.on("close", () => fail(new Error("The upload was interrupted.")));
     });
     done.catch(() => {});
