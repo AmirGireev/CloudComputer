@@ -10,7 +10,7 @@ import { docker, dockerFolder, finished, start } from "./docker.ts";
 export const NETWORK = "cloudpc";
 const CARD = ["--device", "/dev/dxg", "-v", "/usr/lib/wsl:/usr/lib/wsl:ro"];
 const NVIDIA = ["--gpus", "all", "-e", "NVIDIA_DRIVER_CAPABILITIES=all"];
-const WAKE_TIME = 180_000;
+const WAKE_TIME = 300_000;
 const PRIVATE_NETWORKS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10"];
 
 function imageTag() {
@@ -39,6 +39,7 @@ export class SetupState {
   private checking: Promise<void> | null = null;
   private building = false;
   private wokenAt = 0;
+  private ended = false;
 
   // Docker needs a moment to answer, so the page starts with what was true the last time.
   constructor(known?: string) {
@@ -97,6 +98,23 @@ export class SetupState {
     this.wokenAt = Date.now();
     spawn(join(folder, "Docker Desktop.exe"), [], { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
     this.set({ docker: "starting" });
+  }
+
+  // Work in the background may open Docker once, so closing it by hand stays possible.
+  async need(waiting: () => void, background = false) {
+    await this.check();
+    if (this.state.docker === "off" && !(background && this.wokenAt)) this.wake();
+    if (this.state.docker === "starting") waiting();
+    while (this.state.docker === "starting" && !this.ended) {
+      await new Promise((done) => setTimeout(done, 1500));
+      await this.check();
+    }
+    if (this.state.docker === "missing") throw new Error("Linux PCs need Docker Desktop. The start page shows where to get it.");
+    if (this.state.docker !== "ready") throw new Error("Docker is not running. Open Docker Desktop and see whether it asks something.");
+  }
+
+  end() {
+    this.ended = true;
   }
 
   async build() {

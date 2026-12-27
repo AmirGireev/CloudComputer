@@ -165,7 +165,7 @@ function Inside({ id, go }: { id: string; go: (path: string) => void }) {
           </div>
           <p className="middle"><strong>{pc.name}</strong><span>{own ? "Your screen" : ownPc ? `${owner?.name ?? "Own PC"}: ${ownPc.title}` : `${owner?.name ?? "Someone"}'s screen`}{several}{watching && !own ? ", watching only" : ""}</span></p>
           <div className="side end">
-          {pc.note && <span className="note" role="status"><span className="working" />{pc.note}</span>}
+          {pc.note && pc.status !== "starting" && <span className="note" role="status"><span className="working" />{pc.note}</span>}
           {state.helper?.status === "working" && <StopAi helper={state.helper} />}
           {!phone && lock}
           {!own && mayScreen && <button type="button" className="small" onClick={() => visit({ pc: pc.id, screen: null })}>{pc.screens.some((s) => s.person === me.id) ? "My screen" : "Add my screen"}</button>}

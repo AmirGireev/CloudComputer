@@ -29,8 +29,6 @@ host.server.listen(config.port, "127.0.0.1", async () => {
   host.share.clear();
   if (reopen) await host.share.setHome(true).catch(() => {});
   await host.setup.check();
-  const pcs = Object.values(host.store.state.pcs);
-  if (app && host.setup.state.docker === "off" && (!pcs.length || pcs.some((pc) => !pc.own))) host.setup.wake();
   if (host.setup.state.docker === "ready") await host.pcs.recover().catch((problem) => console.error(problem.message));
   host.twins.start();
 });
@@ -45,6 +43,7 @@ if (app) {
   app.on("message", async ({ data }) => {
     if (data !== "quit") return;
     host.share.end();
+    host.setup.end();
     await Promise.allSettled(host.pcs.running().map((id) => host.pcs.off(id)));
     await host.pcs.restAll();
     await host.peers.tell();

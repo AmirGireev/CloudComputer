@@ -33,7 +33,7 @@ export function Home({ go }: { go: (path: string) => void }) {
       const next = await api<Setup>("GET", "setup").catch(() => null);
       if (stopped) return;
       setSetup(next);
-      timer = window.setTimeout(check, next?.docker === "ready" && next.image === "ready" ? 15_000 : next?.docker === "checking" ? 300 : 1500);
+      timer = window.setTimeout(check, next?.docker === "off" || (next?.docker === "ready" && next.image === "ready") ? 15_000 : next?.docker === "checking" ? 300 : 1500);
     };
     void check();
     return () => {
@@ -43,7 +43,7 @@ export function Home({ go }: { go: (path: string) => void }) {
   }, [me?.host]);
 
   if (!state || !me) return <main className="home"><Backdrop /><p>Connecting</p></main>;
-  const linux = !me.host || (setup?.image === "ready" && (setup.docker === "ready" || setup.docker === "checking"));
+  const linux = !me.host || (setup?.image === "ready" && setup.docker !== "missing");
   const roots = state.pcs.filter((pc) => !pc.parent && (linux || pc.own)).sort((a, b) => Number(b.status === "on") - Number(a.status === "on") || a.createdAt - b.createdAt);
   return (
     <main className="home">
@@ -149,7 +149,7 @@ function Branch(props: { pc: Pc; go: (path: string) => void; onRemove: (pc: Pc) 
       go(`/pc/${pc.id}`);
     });
   };
-  const words = pc.own ? (on ? (here.length ? "" : "Shown, nobody here") : "Not shown") : pc.given && !on ? "Handed over" : locked ? "Off. Ask the host to turn it on." : { on: here.length ? "" : "On, nobody here", off: there ? "" : "Off", starting: "Starting", busy: pc.note, error: pc.note || "Could not start" }[pc.status];
+  const words = pc.own ? (on ? (here.length ? "" : "Shown, nobody here") : "Not shown") : pc.given && !on ? "Handed over" : locked ? "Off. Ask the host to turn it on." : { on: here.length ? "" : "On, nobody here", off: there ? "" : "Off", starting: pc.note || "Starting", busy: pc.note, error: pc.note || "Could not start" }[pc.status];
   return (<>
     <li className={pc.parent ? "pc copy-of" : "pc"} data-status={pc.status}>
       <button type="button" className="glass" disabled={locked || !!busy} onClick={open} aria-label={`Open ${pc.name}`} style={{ backgroundImage: `url("${pc.wall}")` }}>
@@ -232,7 +232,7 @@ function SetupSteps({ setup, onBuild, onWake }: { setup: Setup; onBuild: () => v
   if (setup.docker === "off") {
     return (
       <section className="empty">
-        <h2>Docker is not running</h2>
+        <h2>Linux PCs need Docker</h2>
         <p>If Docker asks something, answer it there.</p>
         <button type="button" className="main" onClick={onWake}>Start Docker</button>
       </section>

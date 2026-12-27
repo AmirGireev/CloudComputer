@@ -45,6 +45,7 @@ export class Pcs {
   beforeOn = async (_pc: StoredPc, _anyway: boolean) => {};
   beforeOff = async (_pc: StoredPc, _agent: Agent) => {};
   onRemove = async (_pc: StoredPc) => {};
+  needDocker = async (_waiting: () => void, _background: boolean) => {};
   private hidden = new Map<string, { agent: Agent; timer?: NodeJS.Timeout }>();
   private holds = new Map<string, number>();
   private turns = new Map<string, Promise<unknown>>();
@@ -142,7 +143,17 @@ export class Pcs {
     return next;
   }
 
-  private async raise(pc: StoredPc) {
+  private async docker(id: string, background = false) {
+    let told = false;
+    try {
+      await this.needDocker(() => (told = true, this.note(id, "Starting Docker. This takes up to a minute.")), background);
+    } finally {
+      if (told) this.note(id, "");
+    }
+  }
+
+  private async raise(pc: StoredPc, background = false) {
+    await this.docker(pc.id, background);
     const name = container(pc.id);
     const stateOf = async (name: string) => (await docker(["ps", "-a", "--filter", `name=^${name}$`, "--format", "{{.State}}"])).trim();
     let known = await stateOf(name);
@@ -270,7 +281,7 @@ export class Pcs {
     return this.turn(id, async () => {
       const known = ready();
       if (known) return known;
-      const agent = await this.raise(this.get(id));
+      const agent = await this.raise(this.get(id), true);
       this.hide(id, agent);
       return agent;
     });
@@ -406,7 +417,10 @@ export class Pcs {
     if (Object.values(this.store.state.pcs).some((other) => other.parent === id)) throw new Error("Delete its copies first.");
     await this.off(id);
     await this.onRemove(pc);
-    if (!pc.own) await this.clear(pc);
+    if (!pc.own) {
+      await this.docker(id).catch(() => {});
+      await this.clear(pc);
+    }
     delete this.store.state.pcs[id];
     this.live.delete(id);
     for (const person of Object.values(this.store.state.people)) {
@@ -449,7 +463,8 @@ export class Pcs {
     if (from.twin?.first) throw new Error(`${from.name} is still being copied to this computer.`);
     const { copies } = this.store.rules(from);
     if (this.store.family(from.root).length > copies) throw new Error(copies ? `There can be ${copies} ${copies === 1 ? "copy" : "copies"} of this PC. Delete one first.` : "Copies are turned off for this PC.");
-    if (!from.twin) await this.on(id);
+    if (from.twin) await this.docker(id);
+    else await this.on(id);
     const copy = shortId();
     const image = `cloudpc/branch:${copy}`;
     this.note(id, "Making a copy");

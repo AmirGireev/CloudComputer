@@ -192,7 +192,7 @@ export function Stage({ line = live, float = false, full = false, target, volume
   useEffect(() => player.current?.setVolume(volume), [volume]);
   useEffect(() => line.send({ t: "sound", on: loud }), [line, loud, target.pc, target.screen, target.part]);
 
-  const waiting = !connected ? "Reconnecting to the host" : pc?.status === "starting" ? `Starting ${pc.name}` : ready ? "" : "Opening the screen";
+  const waiting = !connected ? "Reconnecting to the host" : pc?.status === "starting" ? pc.note || `Starting ${pc.name}` : ready ? "" : "Opening the screen";
   const scale = fit.width / size.current.width;
   const tip = Math.max(0.45, Math.min(1, (fit.width * view.zoom) / 1000)) / view.zoom;
 
