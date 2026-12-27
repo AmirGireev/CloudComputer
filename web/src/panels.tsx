@@ -33,7 +33,7 @@ export function CopyLink({ link, label }: { link: string; label: string }) {
   };
   return (
     <div className="copy">
-      <input ref={box} readOnly value={link} aria-label={label} onFocus={(e) => e.target.select()} />
+      <input ref={box} readOnly value={link} placeholder="Getting a link" aria-label={label} onFocus={(e) => e.target.select()} />
       <button type="button" className="main" disabled={!link} onClick={() => void copy()}>{copied ? <Check /> : <Copy />}{copied ? "Copied" : "Copy link"}</button>
     </div>
   );
@@ -61,10 +61,18 @@ export function Invite({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   const token = state!.invites[pc.root];
 
   useEffect(() => {
-    void run("load", async () => setLink((await api<{ link: string }>("GET", `pcs/${pc.id}/link`)).link));
+    let old = false;
+    setLink("");
+    if (sharing?.internet !== "starting") {
+      void run("load", async () => {
+        const { link } = await api<{ link: string }>("GET", `pcs/${pc.id}/link`);
+        if (!old) setLink(link);
+      });
+    }
+    return () => void (old = true);
   }, [pc.id, token, sharing?.home, sharing?.internet, sharing?.fixed]);
 
-  const reach = sharing?.internet === "on" ? "Works from anywhere." : sharing?.home ? "Works in your home network." : sharing ? "Works only on this computer until you open it below." : "";
+  const reach = sharing?.internet === "starting" ? "The link appears here in a few seconds." : sharing?.internet === "on" ? "Works from anywhere." : sharing?.home ? "Works in your home network." : sharing ? "Works only on this computer until you open it below." : "";
 
   return (
     <Panel title="Invite people" onClose={onClose}>
