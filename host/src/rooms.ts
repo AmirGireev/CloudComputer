@@ -328,7 +328,7 @@ export class Rooms implements Desk {
     let screen = FIRST_OWN;
     while (open.has(screen)) screen++;
     const part = fresh({ part: 0, width: clamp(m.width, 2, 7680), height: clamp(m.height, 2, 4320), watchOnly: true });
-    open.set(screen, { screen, person: owner, phone: false, parts: [part], sound: false, from: client, own: { title: String(m.title).slice(0, 80), steer: m.steer === true, allowed: [] } });
+    open.set(screen, { screen, person: owner, phone: false, parts: [part], sound: false, from: client, own: { title: String(m.title).slice(0, 80), steer: m.steer === true, allowed: [], caught: false } });
     client.shares = { pc: pc.id, screen };
     this.changed();
   }
@@ -377,6 +377,12 @@ export class Rooms implements Desk {
       if (!screen) return;
       const shown = screen.parts[0]!;
       if (m.t === "mouse") {
+        const caught = m.caught === true;
+        if (screen.own!.caught !== caught) {
+          screen.own!.caught = caught;
+          this.changed();
+        }
+        if (caught) return this.unpoint(screen.person);
         if (!(m.x >= 0 && m.x < 1 && m.y >= 0 && m.y < 1)) return this.unpoint(screen.person);
         return this.point(pc, number, screen.person, Math.round(m.x * shown.width), Math.round(m.y * shown.height), m.down === true);
       }
@@ -433,6 +439,10 @@ export class Rooms implements Desk {
       this.point(pc, number, client.person.id, x, y, (buttons & 7) > 0, there);
       if (screen.from) return this.steer(client, screen, { x: x / size.width, y: y / size.height, buttons });
       if (!locked.includes(there)) agent!.send({ op: "pointer", screen: number, who: client.person.id, part: there, x, y, buttons });
+    } else if (m.t === "turn") {
+      if (!screen.from) return;
+      this.unpoint(client.person.id);
+      this.steer(client, screen, { dx: clamp(m.dx, -4000, 4000), dy: clamp(m.dy, -4000, 4000), buttons: clamp(m.buttons, 0, 127) });
     } else if (screen.from) {
       if (m.t === "key") this.steer(client, screen, { sym: clamp(m.sym, 0, 0xffffffff), down: m.down === true });
     } else if (allowed && m.t === "key") {

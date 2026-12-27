@@ -27,7 +27,7 @@ export interface ScreenInfo {
   person: string;
   parts: Part[];
   phone: boolean;
-  own?: { title: string; steer: boolean; allowed: string[] };
+  own?: { title: string; steer: boolean; allowed: string[]; caught?: boolean };
 }
 
 export interface Pointer {
@@ -38,7 +38,7 @@ export interface Pointer {
   y: number;
 }
 
-export type Steer = { x: number; y: number; buttons: number } | { sym: number; down: boolean } | { gone: true };
+export type Steer = { x: number; y: number; buttons: number } | { dx: number; dy: number; buttons: number } | { sym: number; down: boolean } | { gone: true };
 
 export interface Rules {
   people: number;
@@ -201,6 +201,7 @@ export type ToServer =
   | { t: "thumbs"; on: boolean }
   | { t: "size"; width: number; height: number }
   | { t: "pointer"; x: number; y: number; buttons: number; part?: number }
+  | { t: "turn"; dx: number; dy: number; buttons: number }
   | { t: "key"; sym: number; down: boolean }
   | { t: "paste"; text: string }
   | { t: "keyframe" }
@@ -208,7 +209,7 @@ export type ToServer =
   | { t: "watchOnly"; on: boolean; part?: number }
   | { t: "share"; pc: string; title: string; width: number; height: number; steer: boolean }
   | { t: "shared"; width: number; height: number }
-  | { t: "mouse"; x: number; y: number; down: boolean }
+  | { t: "mouse"; x: number; y: number; down: boolean; caught?: boolean }
   | { t: "allow"; person: string; on: boolean };
 
 export type ToClient =

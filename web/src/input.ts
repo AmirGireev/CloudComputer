@@ -20,6 +20,14 @@ export const symOf = (char: string) => {
   return code < 0x100 ? code : 0x01000000 + code;
 };
 
+export async function catchMouse(canvas: HTMLCanvasElement) {
+  try {
+    await canvas.requestPointerLock({ unadjustedMovement: true });
+  } catch (problem) {
+    if ((problem as Error).name === "NotSupportedError") await Promise.resolve(canvas.requestPointerLock()).catch(() => {});
+  }
+}
+
 export interface View {
   zoom: number;
   x: number;
@@ -33,6 +41,7 @@ interface Options {
   leave: () => void;
   touched: (at: Point, long: boolean) => void;
   cross: (e: MouseEvent) => Point | null;
+  caught: () => boolean;
   carry?: { move: (e: PointerEvent) => void; back: () => void; release: (e: PointerEvent) => boolean };
 }
 
@@ -65,22 +74,50 @@ export function attachInput(line: Line, stage: HTMLElement, canvas: HTMLCanvasEl
     line.send({ t: "pointer", ...at, buttons: mask });
   };
   const flush = () => queued && send(queued, buttons);
-  const wheel = (mask: number) => {
-    send(last, buttons | mask);
-    send(last, buttons);
+  // While a game holds the mouse, only its way counts and not its place.
+  let way: { x: number; y: number } | null = null;
+  const turning = () => document.pointerLockElement === canvas;
+  const turn = (mask = buttons) => {
+    const { x, y } = way ?? { x: 0, y: 0 }, dx = Math.trunc(x), dy = Math.trunc(y);
+    way = null;
+    if (x !== dx || y !== dy) way = { x: x - dx, y: y - dy };
+    line.send({ t: "turn", dx, dy, buttons: mask });
   };
+  const act = (mask: number) => (turning() ? turn(mask) : send(last, mask));
+  const wheel = (mask: number) => {
+    act(buttons | mask);
+    act(buttons);
+  };
+  document.addEventListener("pointerlockchange", () => {
+    queued = way = null;
+    if (turning() || !buttons) return;
+    buttons = 0;
+    turn();
+  }, { signal: stop.signal });
 
+  let ticking = false;
   const MASK = [LEFT, MIDDLE, RIGHT];
   on(canvas, "pointerdown", (e) => {
     if (e.pointerType === "touch") return;
+    buttons |= MASK[e.button] ?? 0;
+    if (turning()) return turn();
     stage.focus({ preventScroll: true });
     canvas.setPointerCapture(e.pointerId);
-    buttons |= MASK[e.button] ?? 0;
+    if (options.caught()) void catchMouse(canvas);
     send(place(e.clientX, e.clientY), buttons);
     e.preventDefault();
   });
   on(canvas, "pointermove", (e) => {
     if (e.pointerType === "touch") return;
+    if (turning()) {
+      if (!ticking) requestAnimationFrame(() => {
+        ticking = false;
+        if (turning()) turn();
+      });
+      ticking = true;
+      way = { x: (way?.x ?? 0) + e.movementX, y: (way?.y ?? 0) + e.movementY };
+      return;
+    }
     if (!queued) requestAnimationFrame(flush);
     queued = find(e);
     if (!(buttons & LEFT) || !options.carry) return;
@@ -91,6 +128,10 @@ export function attachInput(line: Line, stage: HTMLElement, canvas: HTMLCanvasEl
   });
   const release = (e: PointerEvent) => {
     if (e.pointerType === "touch") return;
+    if (turning()) {
+      buttons &= ~(MASK[e.button] ?? 0);
+      return turn();
+    }
     const at = find(e);
     if (e.type === "pointerup" && e.button === 0 && options.carry?.release(e)) press(line, KEYS.Escape);
     buttons &= ~(MASK[e.button] ?? 0);

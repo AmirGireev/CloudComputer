@@ -21,7 +21,7 @@ interface AppBridge {
   steer(act: Steer): void;
   showing(on: boolean): void;
   pointers(list: Pointer[]): void;
-  onMouse(moved: (mouse: { x: number; y: number; down: boolean }) => void): void;
+  onMouse(moved: (mouse: { x: number; y: number; down: boolean; caught: boolean }) => void): void;
   news(): Promise<News | null>;
   update(): void;
   onNews(changed: (news: News) => void): void;
@@ -196,7 +196,7 @@ class Share extends Watched {
     if (this.last && this.line) this.line.sendBytes(new Uint8Array([PACKET.thumb, ...await this.picture(480, 0.6)]));
   }
 
-  mouse(at: { x: number; y: number; down: boolean }) {
+  mouse(at: { x: number; y: number; down: boolean; caught: boolean }) {
     this.line?.send({ t: "mouse", ...at });
   }
 

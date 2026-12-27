@@ -76,6 +76,13 @@ test("an own computer is shown, controlled only when allowed and gone after stop
   await until("the control", () => ann.steps.length >= 2);
   assert.deepEqual(ann.steps.slice(0, 2), [{ x: 0.5, y: 0.5, buttons: 1 }, { sym: 97, down: true }]);
 
+  ann.say({ t: "mouse", x: 0, y: 0, down: false, caught: true });
+  await until("a game holding the mouse", () => ben.guest.state.pcs[0].screens.find((screen: any) => screen.own)?.own.caught);
+  ben.say({ t: "turn", dx: -12, dy: 7, buttons: 0 });
+  await until("turning the view", () => ann.steps.some((act) => act.dx === -12 && act.dy === 7 && act.buttons === 0));
+  ann.say({ t: "mouse", x: 0.5, y: 0.5, down: false, caught: false });
+  await until("the free mouse", () => ben.guest.state.pcs[0].screens.find((screen: any) => screen.own)?.own.caught === false);
+
   ann.say({ t: "allow", person: ben.id, on: false });
   await until("letting go", () => ann.steps.some((act) => act.gone));
   const before = ann.steps.length;

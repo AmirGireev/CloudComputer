@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { createPortal } from "react-dom";
 import type { ToClient } from "../../shared/protocol.ts";
 import { carryFrom, type Carried } from "./carry.ts";
-import { attachInput, KEYS, press, symOf, type Point, type View } from "./input.ts";
+import { attachInput, catchMouse, KEYS, press, symOf, type Point, type View } from "./input.ts";
 import { live, useLive, type Line } from "./live.ts";
 import { bestCodec, Player } from "./player.ts";
 import { dropped, uploads } from "./uploads.tsx";
@@ -32,6 +32,7 @@ export function Stage({ line = live, float = false, full = false, target, volume
   const { state } = useLive();
   const [connected, setConnected] = useState(line.connected);
   const [part, setPart] = useState(0);
+  const [at, setAt] = useState<number | null>(null);
   const filled = useRef(full);
   const asked = useRef(""), settled = useRef("");
   const stage = useRef<HTMLDivElement>(null);
@@ -55,6 +56,19 @@ export function Stage({ line = live, float = false, full = false, target, volume
 
   const pc = state?.pcs.find((p) => p.id === target.pc), screen = pc?.screens.find((s) => s.screen === target.screen);
   const mine = target.screen === null || screen?.person === state?.me;
+
+  const own = pc?.screens.find((s) => s.screen === at)?.own, caught = !phone && !!own?.caught && own.allowed.includes(state?.me ?? ""), caughtRef = useRef(caught);
+  caughtRef.current = caught;
+  const [turning, setTurning] = useState(false);
+  useEffect(() => {
+    const check = () => setTurning(document.pointerLockElement === canvas.current);
+    document.addEventListener("pointerlockchange", check);
+    return () => document.removeEventListener("pointerlockchange", check);
+  }, []);
+  useEffect(() => {
+    if (!caught && document.pointerLockElement === canvas.current) document.exitPointerLock();
+    else if (caught && document.activeElement === stage.current && navigator.userActivation?.isActive) void catchMouse(canvas.current!);
+  }, [caught]);
 
   const setView = useCallback((next: View) => {
     viewRef.current = next;
@@ -114,6 +128,7 @@ export function Stage({ line = live, float = false, full = false, target, volume
         number.current = m.screen;
         settled.current = nameOf({ ...current.current, part: m.part });
         setPart(m.part);
+        setAt(m.screen);
         onAt?.(m.screen, m.part);
       }
     } else if (m.t === "shape") {
@@ -162,6 +177,7 @@ export function Stage({ line = live, float = false, full = false, target, volume
       setView,
       leave: () => document.querySelector<HTMLElement>(".shelf button, .tab button")?.focus(),
       touched: (at, long) => setTouch({ ...at, long, key: performance.now() }),
+      caught: () => caughtRef.current,
       cross: (e) => pair?.cross(e) ?? null,
       carry: phone ? undefined : carryFrom(target.pc, () => number.current, setCarried),
     });
@@ -189,7 +205,7 @@ export function Stage({ line = live, float = false, full = false, target, volume
       role="application"
       aria-label="Screen of the shared PC. Press Control, Alt and Home to leave it."
       onDragOver={(e) => {
-        if (screen?.own || !e.dataTransfer.types.includes("Files")) return;
+        if (own || !e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = "copy";
         setDropping(true);
@@ -215,6 +231,7 @@ export function Stage({ line = live, float = false, full = false, target, volume
         {touch && <i key={touch.key} className="touch" data-long={touch.long} style={{ left: touch.x * scale, top: touch.y * scale }} onAnimationEnd={() => setTouch(null)} />}
       </div>
       {waiting && <div className="veil" role="status"><span className="working" />{waiting}</div>}
+      {caught && !turning && !waiting && <p className="look">Click to look around. Esc frees your mouse.</p>}
       {dropping && <div className="veil drop">Drop to copy to the desktop</div>}
     </div>
     {typing && <PhoneKeys line={line} onClose={() => onTyping?.(false)} />}
