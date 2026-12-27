@@ -28,6 +28,7 @@ host.server.listen(config.port, "127.0.0.1", async () => {
   }
   host.share.clear();
   if (reopen) await host.share.setHome(true).catch(() => {});
+  if (host.store.state.internetOpen) void host.share.reopen(() => host.store.state.internetOpen === true);
   await host.setup.check();
   if (host.setup.state.docker === "ready") await host.pcs.recover().catch((problem) => console.error(problem.message));
   host.twins.start();

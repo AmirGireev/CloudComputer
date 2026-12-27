@@ -14,6 +14,7 @@ import { docker, dockerEnv } from "./docker.ts";
 const TUNNEL = config.port === 4700 ? "cloudpc-tunnel" : `cloudpc-tunnel-${config.port}`;
 const NOTE = join(config.data, "tunnel.pid");
 const direct = existsSync(config.tunnel);
+const AGAIN = [5000, 15_000, 30_000, 60_000, 120_000, 300_000];
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const removeContainer = () => spawnSync("docker", ["rm", "-f", TUNNEL], { windowsHide: true, stdio: "ignore", timeout: 8000, env: dockerEnv() });
 
@@ -93,6 +94,17 @@ export class ShareState {
       this.address = "";
       this.set({ internet: "off", fixed: false, problem: "The internet link stopped. Turn it on again." });
     });
+  }
+
+  // Right after Windows starts, the internet is often not there yet.
+  async reopen(wanted: () => boolean, waits = AGAIN) {
+    for (const wait of [...waits, 0]) {
+      if (!wanted()) return;
+      this.setInternet(true);
+      while (this.state.internet === "starting") await pause(500);
+      if (this.state.internet === "on") return;
+      await pause(wait);
+    }
   }
 
   private async announce(child: ChildProcess, address: string) {

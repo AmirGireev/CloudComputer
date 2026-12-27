@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { config } from "../src/config.ts";
 import { createHost } from "../src/server.ts";
+import { ShareState } from "../src/sharing.ts";
 import { secret, Store } from "../src/store.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "cloudpc-link-"));
@@ -104,4 +105,25 @@ test("the shown link is the fixed one as long as the website knows the address",
   const id = createHash("sha256").update(store.linkKey()).digest("base64url").slice(0, 16);
   assert.equal(host.share.link("abc"), `${config.site}/j/#${id}.abc`);
   assert.match(host.share.link("abc", "give"), /\/give\/abc$/);
+});
+
+test("the internet link comes back after a start, but not once it was switched off", async () => {
+  const boss = store.addPerson("Boss", true), wish = (internet: boolean) => fetch(`${base}/api/share`, { method: "POST", headers: { cookie: `cloudpc=${boss.cookie}` }, body: JSON.stringify({ internet }) });
+  const share = new ShareState(() => {}, () => "key"), wanted = () => new Store(folder).state.internetOpen === true, real = host.share.setInternet;
+  let starts = 0, works = 3;
+  share.setInternet = () => void (share.state = { ...share.state, internet: ++starts === works ? "on" : "off" });
+  host.share.setInternet = () => {};
+  try {
+    await share.reopen(wanted, [1, 1, 1]);
+    assert.equal(starts, 0);
+    assert.equal((await wish(true)).status, 200);
+    await share.reopen(wanted, [1, 1, 1]);
+    assert.deepEqual([starts, share.state.internet], [3, "on"]);
+    await wish(false);
+    works = 0;
+    await share.reopen(wanted, [1, 1, 1]);
+    assert.equal(starts, 3);
+  } finally {
+    host.share.setInternet = real;
+  }
 });

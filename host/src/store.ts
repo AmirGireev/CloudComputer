@@ -59,6 +59,7 @@ interface State {
   people: Record<string, StoredPerson>;
   settings?: Partial<Settings>;
   homeOpen?: boolean;
+  internetOpen?: boolean;
   image?: string;
   identity?: string;
   linkKey?: string;

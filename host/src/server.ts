@@ -267,7 +267,11 @@ export function createHost(store = new Store(config.data), canAutostart = false)
       requireHost(person);
       const body = await bodyOf(request);
       if (typeof body.home === "boolean") await share.setHome(body.home);
-      if (typeof body.internet === "boolean") share.setInternet(body.internet);
+      if (typeof body.internet === "boolean") {
+        store.state.internetOpen = body.internet;
+        store.save();
+        share.setInternet(body.internet);
+      }
       return done(share.state);
     }
     if (area === "settings" && method === "PATCH") {
