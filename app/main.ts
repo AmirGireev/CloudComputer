@@ -4,6 +4,7 @@ import { basename, join } from "node:path";
 import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, Notification, screen, session, shell, Tray, utilityProcess, type DesktopCapturerSource, type UtilityProcess } from "electron";
 import { freeName } from "../shared/names.ts";
 import { drawPointers, hidePointers } from "./overlay.ts";
+import { soundsOf } from "./sounds.ts";
 import { aim, ownMouse, steer } from "./steer.ts";
 import { installUpdate, loadUpdate, update, watchUpdates } from "./update.ts";
 
@@ -17,7 +18,8 @@ const picture = (name: string) => join(import.meta.dirname, name);
 let host: UtilityProcess | null = null;
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
-let offered: DesktopCapturerSource[] = [], chosen: DesktopCapturerSource | null = null;
+let offered: DesktopCapturerSource[] = [], chosen: DesktopCapturerSource | number | null = null;
+let sounds: number[] = [], shownWindow: number | undefined;
 let link = "", running = 0, shared = false, showing = false, quitting = false, updating = false, told = false;
 
 app.setName("Cloud-PC");
@@ -102,9 +104,10 @@ function answerPage() {
       return { id: source.id, name: whole ? (screens.length > 1 ? `Whole screen ${screens.indexOf(source) + 1}` : "Whole screen") : source.name, picture: source.thumbnail.toDataURL(), whole };
     });
   });
-  ipcMain.handle("choose", (event, id: string) => {
-    if (trusted(event)) chosen = offered.find((source) => source.id === id) ?? null;
+  ipcMain.handle("choose", (event, id: string | number) => {
+    if (trusted(event)) chosen = (typeof id === "number" ? sounds.find((program) => program === id) : offered.find((source) => source.id === id)) ?? null;
   });
+  ipcMain.handle("sounds", (event) => (sounds = trusted(event) && showing ? soundsOf(shownWindow) : []));
   ipcMain.on("steer", (event, act) => trusted(event) && showing && steer(act));
   ipcMain.on("pointers", (event, list) => trusted(event) && showing && drawPointers(list));
   ipcMain.on("arrived", (event, names: string[]) => {
@@ -142,7 +145,10 @@ function answerPage() {
       } catch {}
       return;
     }
-    aim(source.id.startsWith("screen") ? { display: source.display_id } : { window: Number(source.id.split(":")[1]) });
+    // Windows records a single program, which the types of Electron do not know yet.
+    if (typeof source === "number") return answer({ video: request.frame, audio: `applicationLoopback:${source}` as "loopback" });
+    shownWindow = source.id.startsWith("screen") ? undefined : Number(source.id.split(":")[1]);
+    aim(shownWindow ? { window: shownWindow } : { display: source.display_id });
     answer({ video: source });
   });
 }

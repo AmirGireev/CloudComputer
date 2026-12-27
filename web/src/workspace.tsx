@@ -151,7 +151,7 @@ function Inside({ id, go }: { id: string; go: (path: string) => void }) {
       {pc.may.programs && <Tool icon={<Package />} text="Add programs" onClick={() => setOpen("programs")} />}
       {pc.may.invite && <Tool icon={<UserPlus />} text="Invite" onClick={() => setOpen("invite")} />}
       {me.host && <Tool icon={<Settings />} text="Settings" onClick={() => setOpen("rules")} />}
-      {!pc.own && <Sound volume={volume} onChange={setVolume} />}
+      {(ownPc ? ownPc.sound && screen!.person !== `pc-${me.id}` : !pc.own) && <Sound volume={volume} onChange={setVolume} />}
     </>
   );
 

@@ -7,7 +7,7 @@ import { live, useLive } from "./live.ts";
 import { Invite } from "./panels.tsx";
 import { Panel, QualityChoice, useTask } from "./parts.tsx";
 import { PcSettings } from "./rules.tsx";
-import { bridge, canShow, share, useQuality, useShare, useWaits, type Source } from "./share.ts";
+import { bridge, canShow, share, useQuality, useShare, useSound, useWaits, type Source } from "./share.ts";
 
 const shownBy = (pc: Pc | undefined, person: string) => pc?.screens.find((screen) => screen.person === `pc-${person}`)?.own;
 
@@ -54,6 +54,11 @@ function OnlyWhenWatched() {
   return <label className="switch"><input type="checkbox" checked={on} onChange={(e) => share.setWaits(e.target.checked)} /><span>Only while somebody watches<small>Starts by itself when somebody with the link comes in</small></span></label>;
 }
 
+function WithSound() {
+  const on = useSound();
+  return <label className="switch"><input type="checkbox" checked={on} onChange={(e) => share.setSound(e.target.checked)} /><span>With sound<small>{bridge ? "Discord and other calls are left out, so nobody hears an echo" : "Switch it on in the next window too"}</small></span></label>;
+}
+
 function Choose({ pc, onShown }: { pc: Pc; onShown?: () => void }) {
   const [sources, setSources] = useState<Source[] | null>(null);
   const { busy, run } = useTask();
@@ -77,12 +82,14 @@ function Choose({ pc, onShown }: { pc: Pc; onShown?: () => void }) {
     return (<>
       <p>Others can watch. To let them control it, use the Cloud-PC app.</p>
       <OwnQuality />
+      <WithSound />
       <footer><button type="button" className="main" data-first disabled={!!busy} onClick={() => void show()}><Monitor />Choose what to show</button></footer>
     </>);
   }
   return (<>
     <p>Others can watch. You decide who may control it.</p>
     <OwnQuality />
+    <WithSound />
     <OnlyWhenWatched />
     {!sources && <p className="quiet"><span className="working" /> Looking for your windows</p>}
     {sources && list("Whole screen", sources.filter((source) => source.whole))}
@@ -108,6 +115,7 @@ function Showing({ pc, onStop }: { pc: Pc; onStop?: () => void }) {
       </fieldset>
     ) : <p className="quiet">Others can only watch.</p>}
     <OwnQuality />
+    {bridge && <WithSound />}
     {bridge && <OnlyWhenWatched />}
     <footer><button type="button" className="danger" data-first onClick={() => (share.stop(), onStop?.())}>Stop showing</button></footer>
   </>);

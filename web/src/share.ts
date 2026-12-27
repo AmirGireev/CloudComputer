@@ -2,6 +2,7 @@
 import { useSyncExternalStore } from "react";
 import { PACKET, type Codec, type Pointer, type Quality, type Steer, type ToClient } from "../../shared/protocol.ts";
 import { Line, live, Watched } from "./live.ts";
+import { PLAIN, Recorder } from "./sound.ts";
 
 export interface Source {
   id: string;
@@ -17,7 +18,8 @@ export interface News {
 
 interface AppBridge {
   sources(): Promise<Source[]>;
-  choose(id: string): Promise<void>;
+  choose(id: string | number): Promise<void>;
+  sounds(): Promise<number[]>;
   steer(act: Steer): void;
   showing(on: boolean): void;
   arrived(names: string[]): void;
@@ -63,6 +65,7 @@ class Share extends Watched {
   active: { pc: string; title: string; whole: boolean; steer: boolean; live: boolean } | null = null;
   quality: Quality = (["low", "high"] as const).find((name) => name === localStorage.getItem("quality")) ?? "normal";
   waits = !!bridge && localStorage.getItem("waits") === "yes";
+  sound = localStorage.getItem("sound") !== "no";
   private source: Source | undefined;
   private waking = false;
   private rest = 0;
@@ -75,17 +78,22 @@ class Share extends Watched {
   private needsKey = true;
   private changed = false;
   private timers: number[] = [];
+  private heard: MediaStreamTrack | undefined;
+  private listened = false;
+  private recorder: Recorder | null = null;
+  private asking: Promise<unknown> = Promise.resolve();
 
   async start(pc: string, source?: Source) {
-    const { track, frames, first } = await this.capture(source, () => this.stop());
-    if (!first) return track.stop();
+    const { track, heard, frames, first } = await this.capture(source, () => this.stop());
+    if (!first) return [track, heard].forEach((one) => one?.stop());
     this.source = source;
+    this.heard = heard;
     const whole = source ? source.whole : track.getSettings().displaySurface === "monitor";
     this.active = { pc, title: source?.name ?? (whole ? "Whole screen" : "One window"), whole, steer: !!source, live: true };
     const line = new Line();
     this.line = line;
     line.listen((message) => this.hear(line, message));
-    line.onOpen = () => this.active && line.send({ t: "share", pc, title: this.active.title, ...this.size, steer: this.active.steer, whole });
+    line.onOpen = () => this.active && line.send({ t: "share", pc, title: this.active.title, ...this.size, steer: this.active.steer, sound: this.sounds(), whole });
     line.start();
     this.film(track, frames, first);
     this.timers = [window.setInterval(() => void this.still(), 125), window.setInterval(() => void this.thumb(), 4000)];
@@ -96,11 +104,53 @@ class Share extends Watched {
   }
 
   private async capture(source?: Source, chosen = () => {}) {
-    if (source) await bridge!.choose(source.id);
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: { ...wishes(LEVELS[this.quality]), ...(source && { cursor: "never" }) }, audio: false });
+    const stream = await this.ask(source?.id, { video: { ...wishes(LEVELS[this.quality]), ...(source && { cursor: "never" }) }, audio: !source && this.sound && PLAIN });
     chosen();
     const track = stream.getVideoTracks()[0]!, frames = framesOf(track);
-    return { track, frames, first: (await frames.read()).value };
+    return { track, heard: stream.getAudioTracks()[0], frames, first: (await frames.read()).value };
+  }
+
+  // The app remembers only one choice, so picture and sound ask one after the other.
+  private ask(choice: string | number | undefined, wish: DisplayMediaStreamOptions) {
+    const asked = this.asking.then(async () => {
+      if (choice !== undefined) await bridge!.choose(choice);
+      return navigator.mediaDevices.getDisplayMedia(wish);
+    });
+    this.asking = asked.catch(() => {});
+    return asked;
+  }
+
+  private async record(program: number) {
+    const stream = await this.ask(program, { video: true, audio: PLAIN });
+    for (const track of stream.getVideoTracks()) track.stop();
+    return stream.getAudioTracks()[0]!;
+  }
+
+  private sounds() {
+    return this.sound && (!!this.source || !!this.heard);
+  }
+
+  setSound(on: boolean) {
+    this.sound = on;
+    localStorage.setItem("sound", on ? "yes" : "no");
+    if (this.active) this.resized();
+    this.listen();
+    this.notify();
+  }
+
+  private listen() {
+    const { line } = this, on = !!line && this.listened && this.sounds();
+    if (on === !!this.recorder) return;
+    this.recorder?.stop();
+    this.recorder = null;
+    if (!on) return;
+    this.recorder = new Recorder((packet) => line.waiting() < CROWDED && line.sendBytes(packet));
+    if (this.heard) this.recorder.hear(this.heard);
+    else this.recorder.follow(() => bridge!.sounds(), (program) => this.record(program));
+  }
+
+  private resized() {
+    this.line?.send({ t: "shared", ...this.size, sound: this.sounds() });
   }
 
   private film(track: MediaStreamTrack, frames: FrameReader, first: VideoFrame) {
@@ -185,6 +235,8 @@ class Share extends Watched {
       this.needsKey ||= message.key;
       if (this.last && message.key) this.encode(this.last);
       this.changed = true;
+      this.listened = message.sound;
+      this.listen();
       this.settle();
     } else if (message.t === "steer") bridge?.steer(message.act);
     else if (message.t === "cursors") {
@@ -218,7 +270,7 @@ class Share extends Watched {
     if (this.encoder && this.encoder.state !== "closed") this.encoder.close();
     this.encoder = null;
     this.needsKey = true;
-    this.line?.send({ t: "shared", width, height });
+    this.resized();
   }
 
   private take(frame: VideoFrame) {
@@ -281,7 +333,10 @@ class Share extends Watched {
   stop() {
     if (!this.active) return;
     this.active = null;
-    this.source = undefined;
+    this.listened = false;
+    this.listen();
+    this.heard?.stop();
+    this.source = this.heard = undefined;
     clearTimeout(this.rest);
     this.timers.forEach(clearInterval);
     this.track?.stop();
@@ -303,5 +358,6 @@ export const share = new Share();
 bridge?.onStop(() => share.stop());
 bridge?.onMouse((at) => share.mouse(at));
 export const useQuality = () => useSyncExternalStore(share.subscribe, () => share.quality);
+export const useSound = () => useSyncExternalStore(share.subscribe, () => share.sound);
 export const useWaits = () => useSyncExternalStore(share.subscribe, () => share.waits);
 export const useShare = () => useSyncExternalStore(share.subscribe, share.snapshot);

@@ -125,12 +125,12 @@ export class Rooms implements Desk {
     const packet = Buffer.allocUnsafe(body.length + 1);
     packet[0] = kind;
     body.copy(packet, 1);
-    const key = body[0] === 1;
+    const key = body[0] === 1, sharer = this.screenOf(pc, screen)?.from?.person.id;
     for (const client of this.clients) {
       if (client.at?.pc !== pc || client.at.screen !== screen || client.ws.readyState !== 1) continue;
       const waiting = client.ws.bufferedAmount;
       if (kind === PACKET.audio) {
-        if (client.sound && waiting < CALM) client.ws.send(packet);
+        if (client.sound && client.person.id !== sharer && waiting < CALM) client.ws.send(packet);
       } else if (client.at.part !== part) continue;
       else if (kind === PACKET.jpeg) {
         if (client.codec === "jpeg" && waiting < CALM) client.ws.send(packet);
@@ -159,27 +159,32 @@ export class Rooms implements Desk {
       return;
     }
     part.keyAsked = Date.now();
-    if (screen.from) return this.tell(screen.from, { t: "wanted", codecs: JSON.parse(part.stream), key: true });
+    if (screen.from) return this.want(screen, true);
     this.pcs.state(pc).agent?.send({ op: "keyframe", screen: number, part: which });
+  }
+
+  private want({ from, parts, sound }: OpenScreen, key: boolean) {
+    this.tell(from!, { t: "wanted", codecs: JSON.parse(parts[0]!.stream), key, sound });
   }
 
   private updateStreams(pc: string, number: number) {
     const screen = this.screenOf(pc, number), agent = this.pcs.live.get(pc)?.agent;
     if (!screen || !(agent || screen.from)) return;
-    const viewers = this.viewers(pc, number);
+    const viewers = this.viewers(pc, number), { from } = screen;
+    const sound = screen.own?.sound !== false && viewers.some((c) => c.sound && c.person.id !== from?.person.id), louder = sound !== screen.sound;
+    screen.sound = sound;
+    let changed = false;
     for (const part of screen.parts) {
       const codecs = [...new Set(viewers.filter((c) => c.at!.part === part.part).map((c) => c.codec))].sort();
       const wanted = JSON.stringify(codecs);
       if (wanted === part.stream) continue;
       part.stream = wanted;
-      if (screen.from) this.tell(screen.from, { t: "wanted", codecs, key: true });
-      else agent!.send({ op: "stream", screen: number, part: part.part, codecs });
+      changed = true;
+      if (!from) agent!.send({ op: "stream", screen: number, part: part.part, codecs });
     }
-    if (screen.from) return;
-    const sound = viewers.some((c) => c.sound);
-    if (sound === screen.sound) return;
-    screen.sound = sound;
-    agent!.send({ op: "sound", screen: number, on: sound });
+    if (from) {
+      if (changed || louder) this.want(screen, changed);
+    } else if (louder) agent!.send({ op: "sound", screen: number, on: sound });
   }
 
   connect(ws: WebSocket, person: StoredPerson) {
@@ -329,7 +334,7 @@ export class Rooms implements Desk {
     while (open.has(screen)) screen++;
     const whole = m.whole === true, allowed = pc.own ? Object.entries(pc.steers ?? {}).filter(([id, may]) => (!whole || may === "whole") && this.store.state.people[id]?.roots.includes(pc.root)).map(([id]) => id) : [];
     const part = fresh({ part: 0, width: clamp(m.width, 2, 7680), height: clamp(m.height, 2, 4320), watchOnly: true });
-    open.set(screen, { screen, person: owner, phone: false, parts: [part], sound: false, from: client, own: { title: String(m.title).slice(0, 80), steer: m.steer === true, allowed, caught: false } });
+    open.set(screen, { screen, person: owner, phone: false, parts: [part], sound: false, from: client, own: { title: String(m.title).slice(0, 80), steer: m.steer === true, allowed, sound: m.sound === true, caught: false } });
     client.shares = { pc: pc.id, screen, whole };
     this.changed();
   }
@@ -360,7 +365,7 @@ export class Rooms implements Desk {
     const { pc, screen: number } = client.shares, screen = this.screenOf(pc, number);
     if (!screen) return;
     const kind = packet[0]!, part = screen.parts[0]!;
-    if (kind === PACKET.h264 || kind === PACKET.jpeg) return this.media(pc, kind, number, 0, packet.subarray(1));
+    if (kind === PACKET.h264 || kind === PACKET.jpeg || (kind === PACKET.audio && screen.sound)) return this.media(pc, kind, number, 0, packet.subarray(1));
     if (kind !== PACKET.thumb) return;
     part.thumb = packet.subarray(1).toString("base64");
     for (const other of this.audience(pc)) this.tell(other, { t: "thumb", pc, screen: number, part: 0, jpg: part.thumb });
@@ -399,6 +404,8 @@ export class Rooms implements Desk {
       if (m.t === "shared") {
         Object.assign(shown, { width: clamp(m.width, 2, 7680), height: clamp(m.height, 2, 4320) });
         for (const viewer of this.viewers(pc, number)) this.tell(viewer, { t: "size", width: shown.width, height: shown.height });
+        screen.own!.sound = m.sound === true;
+        this.updateStreams(pc, number);
       } else {
         const rest = screen.own!.allowed.filter((id) => id !== m.person);
         screen.own!.allowed = m.on === true && this.store.state.people[String(m.person)] ? [...rest, String(m.person)] : rest;

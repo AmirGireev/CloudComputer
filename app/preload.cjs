@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("cloudpc", {
   sources: () => ipcRenderer.invoke("sources"),
   choose: (id) => ipcRenderer.invoke("choose", id),
+  sounds: () => ipcRenderer.invoke("sounds"),
   steer: (act) => ipcRenderer.send("steer", act),
   showing: (on) => ipcRenderer.send("showing", on),
   arrived: (names) => ipcRenderer.send("arrived", names),

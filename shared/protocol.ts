@@ -27,7 +27,7 @@ export interface ScreenInfo {
   person: string;
   parts: Part[];
   phone: boolean;
-  own?: { title: string; steer: boolean; allowed: string[]; caught?: boolean };
+  own?: { title: string; steer: boolean; allowed: string[]; sound: boolean; caught?: boolean };
 }
 
 export interface Pointer {
@@ -208,8 +208,8 @@ export type ToServer =
   | { t: "keyframe" }
   | { t: "menu" }
   | { t: "watchOnly"; on: boolean; part?: number }
-  | { t: "share"; pc: string; title: string; width: number; height: number; steer: boolean; whole?: boolean }
-  | { t: "shared"; width: number; height: number }
+  | { t: "share"; pc: string; title: string; width: number; height: number; steer: boolean; sound?: boolean; whole?: boolean }
+  | { t: "shared"; width: number; height: number; sound: boolean }
   | { t: "mouse"; x: number; y: number; down: boolean; caught?: boolean }
   | { t: "allow"; person: string; on: boolean };
 
@@ -222,6 +222,6 @@ export type ToClient =
   | { t: "cursors"; list: { person: string; x: number; y: number; down: boolean }[] }
   | { t: "clip"; text: string }
   | { t: "thumb"; pc: string; screen: number; part: number; jpg: string }
-  | { t: "wanted"; codecs: Codec[]; key: boolean }
+  | { t: "wanted"; codecs: Codec[]; key: boolean; sound: boolean }
   | { t: "steer"; act: Steer }
   | { t: "problem"; text: string };
