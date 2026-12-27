@@ -23,6 +23,7 @@ const TYPES: Record<string, string> = {
 const JSON_HEAD = { "Content-Type": "application/json", "Cache-Control": "no-store" };
 const BEAT = 20_000;
 const COOKIE = "cloudpc";
+const BANNED = "The host does not let you in right now.";
 const OWN_ACTIONS = ["", "rules", "link", "off", "people", "screens"];
 
 class Refused extends Error {
@@ -139,7 +140,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
 
   function requirePc(person: StoredPerson, id: string) {
     const pc = pcs.get(id);
-    if (!store.canUse(person, pc)) throw new Refused(403, "You are not invited to this PC.");
+    if (!store.canUse(person, pc)) throw new Refused(403, store.isBanned(person, pc) ? BANNED : "You are not invited to this PC.");
     return pc;
   }
 
@@ -149,9 +150,13 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     return pc;
   }
 
-  function guestFrom(id: string, root?: string) {
+  function requireWelcome(person: StoredPerson | null | undefined, pc: StoredPc) {
+    if (person && store.isBanned(person, pc)) throw new Refused(403, BANNED);
+  }
+
+  function guestFrom(id: string, root: string) {
     const other = Object.hasOwn(store.state.people, id) ? store.state.people[id] : undefined;
-    if (!other || other.host || (root && !other.roots.includes(root))) throw new Refused(404, "This person is not here.");
+    if (!other || other.host || !other.roots.includes(root)) throw new Refused(404, "This person is not here.");
     return other;
   }
 
@@ -161,15 +166,6 @@ export function createHost(store = new Store(config.data), canAutostart = false)
 
   function requireStart(person: StoredPerson, pc: StoredPc) {
     if (["off", "error"].includes(pcs.state(pc.id).status) && !store.mayStart(person, pc)) throw new Refused(403, `${pc.name} is off. Ask the host to turn it on.`);
-  }
-
-  function forget(other: StoredPerson) {
-    twins.removePerson(other);
-    delete store.state.people[other.id];
-    store.save();
-    helpers.removeKey(other.id);
-    rooms.kick(other.id);
-    rooms.changed();
   }
 
   function requireMay(person: StoredPerson, pc: StoredPc, what: "copies" | "programs" | "invite", text: string) {
@@ -230,6 +226,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     }
     if (area === "join" && method === "POST") {
       const body = await bodyOf(request), pc = invitedTo(String(body.token)), known = personOf(request);
+      requireWelcome(known, pc);
       if (known) {
         if (!known.host && !known.roots.includes(pc.id)) known.roots.push(pc.id);
         store.save();
@@ -276,13 +273,6 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     if (area === "settings" && method === "PATCH") {
       requireHost(person);
       changeSettings(await bodyOf(request));
-      return done();
-    }
-    if (area === "people") {
-      requireHost(person);
-      const other = guestFrom(id);
-      if (method !== "DELETE") throw new Refused(404, "Not found.");
-      forget(other);
       return done();
     }
     if (area !== "pcs") throw new Refused(404, "Not found.");
@@ -349,19 +339,13 @@ export function createHost(store = new Store(config.data), canAutostart = false)
       if (method === "DELETE") await twins.removeMember(id, extra);
       return done();
     }
-    if (action === "people" && method === "DELETE") {
+    if (action === "people" && method === "PATCH") {
       requireHost(person);
-      const other = guestFrom(extra, pc.root), shared = pcs.get(pc.root).twin;
-      if (other.computer && shared?.owner === shared?.me && shared?.members.some((member) => member.key === other.computer)) await twins.removeMember(pc.root, other.computer);
-      other.roots = other.roots.filter((root) => root !== pc.root);
-      other.starts = other.starts?.filter((root) => root !== pc.root);
-      pcs.renewInvite(pc.root);
-      if (!other.roots.length) forget(other);
-      else {
-        store.save();
-        rooms.kick(other.id, pc.root);
-        rooms.changed();
-      }
+      const other = guestFrom(extra, pc.root), { banned } = await bodyOf(request);
+      if (typeof banned !== "boolean") throw new Refused(400, "That request could not be read.");
+      store.ban(other, pc.root, banned);
+      if (banned) rooms.kick(other.id, pc.root, BANNED);
+      rooms.changed();
       return done();
     }
     if (action === "screens" && method === "DELETE") {
@@ -468,6 +452,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     const body = await bodyOf(request, entering), pass = String(body.pass), pc = invitedTo(String(body.token));
     if (!/^[\w-]{32,64}$/.test(pass)) throw new Refused(400, "That request could not be read.");
     let person = store.personWith(pass);
+    requireWelcome(person, pc);
     if (!person && body.name && !entering) person = store.addPerson(cleanName(body.name, "Guest"), false, pc.id, pass).person;
     if (person && !person.roots.includes(pc.id)) {
       person.roots.push(pc.id);

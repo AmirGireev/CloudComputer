@@ -65,8 +65,8 @@ export function Home({ go }: { go: (path: string) => void }) {
       {me.host && setup && !linux && !roots.length && bridge && <button type="button" className="instead" onClick={() => setAdding(true)}><Monitor />Share this Windows PC instead</button>}
       {linux && !roots.length && (
         <section className="empty">
-          <h2>{me.host ? "One computer, everyone inside" : "This PC is gone"}</h2>
-          <p>{me.host ? "Create a PC, send the link and use it together." : "Ask the host for a new link."}</p>
+          <h2>{me.host ? "One computer, everyone inside" : me.banned.length ? "Not right now" : "This PC is gone"}</h2>
+          <p>{me.host ? "Create a PC, send the link and use it together." : me.banned.length ? "The host does not let you in." : "Ask the host for a new link."}</p>
           {me.host && <div className="acts">
             <button type="button" className="main" onClick={() => setAdding(true)}><Plus />Create the first PC</button>
             <button type="button" onClick={() => setOpen("take")}>Take over a PC</button>

@@ -11,6 +11,7 @@ export interface Person {
   host: boolean;
   starts: string[];
   uses: string[];
+  banned: string[];
   online: boolean;
   at: { pc: string; screen: number; part: number } | null;
 }

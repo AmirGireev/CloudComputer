@@ -48,6 +48,7 @@ export interface StoredPerson {
   secret: string;
   roots: string[];
   starts?: string[];
+  banned?: string[];
   computer?: string;
   pass?: string;
 }
@@ -167,7 +168,18 @@ export class Store {
   }
 
   canUse(person: StoredPerson, pc: StoredPc) {
-    return person.host || person.roots.includes(pc.root);
+    return person.host || (person.roots.includes(pc.root) && !this.isBanned(person, pc));
+  }
+
+  isBanned(person: StoredPerson, pc: StoredPc) {
+    return !person.host && person.banned?.includes(pc.root) === true;
+  }
+
+  // Whoever was banned has to be allowed again to control the computer of the host.
+  ban(person: StoredPerson, root: string, on: boolean) {
+    person.banned = [...(person.banned ?? []).filter((known) => known !== root), ...(on ? [root] : [])];
+    if (on) for (const pc of this.family(root)) delete pc.steers?.[person.id];
+    this.save();
   }
 
   owns(person: StoredPerson, pc: StoredPc) {

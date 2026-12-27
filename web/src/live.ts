@@ -61,11 +61,10 @@ export class Line extends Watched {
       this.received(message);
       for (const listener of this.listeners) listener(message);
     };
-    socket.onclose = (event) => {
+    socket.onclose = () => {
       this.socket = null;
       this.connected = false;
       this.closed();
-      if (event.code === 4001) return location.assign("/");
       if (this.wanted) setTimeout(() => this.open(), (this.wait = Math.min(this.wait * 1.7, 5000)));
     };
   }

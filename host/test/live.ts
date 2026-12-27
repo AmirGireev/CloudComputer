@@ -410,12 +410,11 @@ E`);
       assert.ok(ann.state.pcs.find((p: any) => p.id === pc).given);
       await assert.rejects(other.handover.take(link, "someone"), /no longer works/);
     });
-    await step("removed people are out at once", async () => {
+    await step("banned people are out at once", async () => {
       const id = ann.state.people.find((p: any) => p.name === "Ben").id;
-      const closed = new Promise((done) => ben.socket.once("close", done));
-      await ann.api("DELETE", `people/${id}`);
-      await closed;
-      assert.equal((await ben.request("GET", "/api/me")).status, 401);
+      await ann.api("PATCH", `pcs/${pc}/people/${id}`, { banned: true });
+      await until("the PC to disappear", () => !ben.state.pcs.length);
+      assert.equal((await ben.request("GET", `/api/pcs/${pc}/link`)).status, 403);
     });
   }
   if (crowd) {

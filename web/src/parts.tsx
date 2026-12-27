@@ -1,8 +1,8 @@
 // Holds the small building blocks that several pages use.
-import { X } from "lucide-react";
+import { Ban, UserCheck, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Person, Quality } from "../../shared/protocol.ts";
-import { errorText } from "./api.ts";
+import { api, errorText } from "./api.ts";
 import { live, useLive } from "./live.ts";
 import { Backdrop } from "./backdrop.tsx";
 
@@ -78,6 +78,17 @@ export function Scene({ children }: { children: ReactNode }) {
 
 export function Face({ person }: { person: Person }) {
   return <span className="face" style={{ background: person.color }} title={person.name} data-online={person.online}>{[...person.name.trim()][0]?.toUpperCase() ?? "?"}</span>;
+}
+
+export const whereIs = (person: Person, root: string) => (person.banned.includes(root) ? "Banned" : person.online ? "Here now" : "Not here");
+
+export function BanButton({ person, root }: { person: Person; root: string }) {
+  const { busy, run } = useTask(), banned = person.banned.includes(root);
+  return (
+    <button type="button" disabled={!!busy} onClick={() => void run("ban", () => api("PATCH", `pcs/${root}/people/${person.id}`, { banned: !banned }))}>
+      {banned ? <UserCheck /> : <Ban />}{banned ? "Unban" : "Ban"}
+    </button>
+  );
 }
 
 export const sizeText = (bytes: number) => {

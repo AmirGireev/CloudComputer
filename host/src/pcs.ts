@@ -426,6 +426,7 @@ export class Pcs {
     for (const person of Object.values(this.store.state.people)) {
       person.roots = person.roots.filter((root) => root !== id);
       if (person.starts) person.starts = person.starts.filter((root) => root !== id);
+      if (person.banned) person.banned = person.banned.filter((root) => root !== id);
     }
     this.store.save();
     this.onChange();

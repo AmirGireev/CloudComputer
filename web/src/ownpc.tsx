@@ -102,7 +102,7 @@ function Showing({ pc, onStop }: { pc: Pc; onStop?: () => void }) {
   const { state } = useLive();
   const active = useShare();
   const own = shownBy(pc, state!.me);
-  const others = state!.people.filter((person) => person.id !== state!.me && !/^(ai|pc)-/.test(person.id) && person.uses.includes(pc.root) && (person.online || own?.allowed.includes(person.id)));
+  const others = state!.people.filter((person) => person.id !== state!.me && !/^(ai|pc)-/.test(person.id) && person.uses.includes(pc.root) && !person.banned.includes(pc.root) && (person.online || own?.allowed.includes(person.id)));
   return (<>
     <p>{active?.live ? `Everyone on ${pc.name} sees: ${active.title}` : `Nothing is recorded until somebody opens it: ${active?.title}`}</p>
     {active?.steer ? (

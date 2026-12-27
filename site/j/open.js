@@ -37,7 +37,7 @@ async function knock(name) {
   const answer = address && await fetch(`${address}/welcome`, { method: "POST", body: JSON.stringify({ token, pass, name }) }).catch(() => null);
   if (!answer) return false;
   const { name: pc, known: friend, error } = await answer.json();
-  if (!answer.ok) show("Link not valid", error);
+  if (!answer.ok) show(answer.status === 403 ? "Not right now" : "Link not valid", error);
   else if (friend) enter();
   else show(`Join ${pc}`, "Nothing is installed on your device.", true);
   return true;

@@ -1,12 +1,12 @@
 // Holds the windows for inviting, handing over, files and copies.
-import { ArrowUp, Check, Copy, Download, File as FileIcon, Folder, FolderOpen, FolderUp, RefreshCw, Save, Upload, UserMinus } from "lucide-react";
+import { ArrowUp, Check, Copy, Download, File as FileIcon, Folder, FolderOpen, FolderUp, RefreshCw, Save, Upload } from "lucide-react";
 import qrcode from "qrcode-generator";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FileList, Pc, Sharing } from "../../shared/protocol.ts";
 import { api, errorText } from "./api.ts";
 import { fileLink } from "./carry.ts";
 import { live, useLive } from "./live.ts";
-import { Face, Panel, sizeText, useTask } from "./parts.tsx";
+import { BanButton, Face, Panel, sizeText, useTask, whereIs } from "./parts.tsx";
 import { picked, uploads } from "./uploads.tsx";
 
 function Code({ text }: { text: string }) {
@@ -57,7 +57,7 @@ export function Invite({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   const [link, setLink] = useState("");
   const { run } = useTask();
   const sharing = state!.sharing;
-  const others = state!.people.filter((p) => p.id !== state!.me && !/^(ai|pc)-/.test(p.id) && (p.online || !p.host));
+  const others = state!.people.filter((p) => p.id !== state!.me && !/^(ai|pc)-/.test(p.id) && (p.host ? p.online : !sharing || p.uses.includes(pc.root)));
   const token = state!.invites[pc.root];
 
   useEffect(() => {
@@ -85,8 +85,8 @@ export function Invite({ pc, onClose }: { pc: Pc; onClose: () => void }) {
       {others.length > 0 && (
         <ul className="rows">
           {others.map((p) => (
-            <li key={p.id}><Face person={p} /><span>{p.name}<small>{p.online ? "Here now" : "Not here"}</small></span>
-              {sharing && !p.host && <button type="button" onClick={() => void run("remove", () => api("DELETE", `people/${p.id}`))}><UserMinus />Remove</button>}
+            <li key={p.id}><Face person={p} /><span>{p.name}<small>{whereIs(p, pc.root)}</small></span>
+              {sharing && !p.host && <BanButton person={p} root={pc.root} />}
             </li>
           ))}
         </ul>

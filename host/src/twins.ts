@@ -218,10 +218,6 @@ export class Twins {
     for (const { key } of this.others(pc)) if (key !== except) void this.peers.ask(key, { op: "members", twin: pc.twin!.id, members: pc.twin!.members }).catch(() => {});
   }
 
-  removePerson(person: StoredPerson) {
-    if (person.computer) for (const pc of this.all()) if (pc.twin!.owner === pc.twin!.me && this.shares(pc, person.computer)) void this.removeMember(pc.id, person.computer).catch(() => {});
-  }
-
   private without(pc: StoredPc, key: string) {
     pc.twin!.members = pc.twin!.members.filter((member) => member.key !== key);
     delete pc.twin!.seen[key];

@@ -49,6 +49,16 @@ test("a friend gives a name once and is the same person afterwards", async () =>
   assert.equal(JSON.stringify(store.state).includes(pass), false);
 });
 
+test("the fixed link does not let a banned friend in until the ban ends", async () => {
+  const pass = secret();
+  await knock({ token, pass, name: "Zoe" });
+  const zoe = store.personWith(pass)!;
+  store.ban(zoe, "mine", true);
+  assert.deepEqual([(await knock({ token, pass })).status, (await knock({ token, pass, name: "New" })).status, (await enter({ token, pass })).status], [403, 403, 403]);
+  store.ban(zoe, "mine", false);
+  assert.equal((await enter({ token, pass })).status, 303);
+});
+
 test("other websites, wrong passes and replaced links stay out", async () => {
   const pass = secret(), count = Object.keys(store.state.people).length;
   assert.equal((await knock({ token, pass, name: "Eve" }, "https://evil.example")).status, 403);

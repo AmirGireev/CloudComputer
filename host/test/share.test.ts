@@ -128,3 +128,68 @@ test("on a shared Windows PC the permission stays, but never grows from one wind
   await allow(false);
   assert.deepEqual(await show(false), []);
 });
+
+test("the sound of a shown computer goes only to those who want it, until it is switched off", async () => {
+  const ann = await person("Ann"), ben = await person("Ben"), wanted: any[] = [];
+  ann.guest.socket.on("message", (data: Buffer, binary: boolean) => {
+    const message = binary ? null : JSON.parse(data.toString());
+    if (message?.t === "wanted") wanted.push(message);
+  });
+  const heard = (guest: Guest) => guest.packets.filter((packet) => packet.kind === PACKET.audio).length;
+  const play = () => ann.guest.socket.send(Buffer.from([PACKET.audio, 1, 9, 9]));
+  ann.say({ t: "share", pc: "one", title: "x", width: 100, height: 100, steer: true, sound: true });
+  const { screen } = await until("the screen", () => ben.guest.state.pcs[0]?.screens.find((known: any) => known.own?.sound));
+  ann.say({ t: "sound", on: true });
+  for (const one of [ann, ben]) one.say({ t: "view", pc: "one", screen });
+  await until("both to be there", () => ann.guest.at && ben.guest.at);
+  play();
+  await wait(100);
+  assert.deepEqual([wanted.some((message) => message.sound), heard(ben.guest)], [false, 0]);
+
+  ben.say({ t: "sound", on: true });
+  await until("the wish for sound", () => wanted.at(-1)?.sound);
+  play();
+  await until("the sound", () => heard(ben.guest) === 1);
+  assert.equal(heard(ann.guest), 0);
+
+  ann.say({ t: "shared", width: 100, height: 100, sound: false });
+  await until("the end of the sound", () => wanted.at(-1)?.sound === false);
+  play();
+  await wait(100);
+  assert.equal(heard(ben.guest), 1);
+  assert.equal(ben.guest.state.pcs[0].screens.find((known: any) => known.own).own.sound, false);
+  ann.guest.socket.close();
+});
+
+test("a banned person is out at once and comes back with the same link", async () => {
+  const boss = await person("Boss", true), ben = await person("Ben", false, "own"), kim = await person("Kim", false, "own");
+  boss.say({ t: "share", pc: "own", title: "x", width: 100, height: 100, steer: true, whole: true });
+  await until("the shown PC", () => ben.guest.state.pcs[0]?.screens[0]);
+  boss.say({ t: "allow", person: ben.id, on: true });
+  await until("the permission", () => ben.guest.state.pcs[0].screens[0].own.allowed.includes(ben.id));
+  for (const one of [ben, kim]) one.say({ t: "enter", pc: "own", width: 640, height: 480, phone: false });
+  await until("both to be in", () => ben.guest.at && kim.guest.at);
+  const ban = (by: Guest, banned: unknown) => by.request("PATCH", `/api/pcs/own/people/${ben.id}`, { banned });
+  const join = () => ben.guest.request("POST", "/api/join", { token: "invite-own", name: "Ben" });
+  assert.deepEqual([(await ban(kim.guest, true)).status, (await ban(boss.guest, "yes")).status], [403, 400]);
+
+  assert.equal((await ban(boss.guest, true)).status, 200);
+  await until("the end for Ben", () => /does not let you in/.test(ben.guest.lost) && !ben.guest.state.pcs.length);
+  assert.deepEqual(ben.guest.state.people.find((known: any) => known.id === ben.id).banned, ["own"]);
+  assert.equal(kim.guest.lost, "");
+  assert.equal(JSON.stringify(kim.guest.state).includes(ben.id), false);
+  assert.deepEqual([(await join()).status, (await ben.guest.request("GET", "/api/pcs/own/link")).status], [403, 403]);
+  const steps = boss.steps.length;
+  ben.say({ t: "pointer", x: 1, y: 1, buttons: 1 });
+  ben.say({ t: "enter", pc: "own", width: 640, height: 480, phone: false });
+  await wait(150);
+  assert.deepEqual([boss.steps.length, ben.guest.state.pcs.length], [steps, 0]);
+
+  ben.guest.at = null;
+  assert.equal((await ban(boss.guest, false)).status, 200);
+  await until("the PC again", () => ben.guest.state.pcs[0]);
+  assert.equal((await join()).status, 200);
+  ben.say({ t: "enter", pc: "own", width: 640, height: 480, phone: false });
+  await until("being in again", () => ben.guest.at);
+  assert.equal(ben.guest.state.pcs[0].screens[0].own.allowed.includes(ben.id), false);
+});

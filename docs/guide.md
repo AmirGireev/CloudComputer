@@ -37,7 +37,7 @@ npm start
 - **Work without the host.** Under **Invite** the host can allow people to turn a PC on. The host's computer and Cloud-PC still have to run, so there is a setting to start it with Windows.
 - **One PC on several computers.** Give a friend a one-time code, and the PC is on their computer too. Either of you can start it, even when the other computer is off.
 - **Hand it over.** A one-time link moves a whole PC to someone else's Cloud-PC. Or save it as a file and open that somewhere else.
-- **Settings for each PC.** The host can remove people and decides how many people it has, how many screens each guest may open and how many copies there may be (both down to none), how much memory and processor it may use, and whether guests may add programs, invite others or turn it on. All of it can be set when the PC is created.
+- **Settings for each PC.** The host can ban people, let them back in and decides how many people it has, how many screens each guest may open and how many copies there may be (both down to none), how much memory and processor it may use, and whether guests may add programs, invite others or turn it on. All of it can be set when the PC is created.
 
 ## Ask an AI
 
@@ -59,7 +59,7 @@ Nobody but your own computer, until you change it under **Invite**.
 | My home network | Devices on the same Wi-Fi with the link | Plain http, so no sound and a simpler picture |
 | The internet | Anyone with the link | Goes through Cloudflare, starts only when you turn it on. The Windows app needs no Docker for it |
 
-The internet link always stays the same, so you send it once. While your computer is off, it says so and opens the PC as soon as it is back. Friends type their name once in each browser, and whoever may control your Windows PC may do so the next time too. **New link** ends the old one. Behind it, the website keeps the current address of your computer for up to 30 days, but not who is invited or what you do. If the website cannot be reached, you get a link that works until you turn it off.
+The internet link always stays the same, so you send it once. While your computer is off, it says so and opens the PC as soon as it is back. Friends type their name once in each browser, and whoever may control your Windows PC may do so the next time too. **New link** ends the old one. **Ban** next to a name keeps one person out of this PC, and **Unban** lets them back in with the same link. Whoever uses another browser and another name counts as a new person, only **New link** helps against that. Behind it, the website keeps the current address of your computer for up to 30 days, but not who is invited or what you do. If the website cannot be reached, you get a link that works until you turn it off.
 
 A shared PC cannot reach your files, your computer or your home network, only the internet. The one exception is **My own PC**: whoever you allow to control your whole screen there can do what you can do on it, until you stop. Everyone with the link has full rights inside the shared PC, so send it only to people you trust, and do not sign in to important accounts there. Guests can fill your disk or use your internet connection.
 

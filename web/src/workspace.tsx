@@ -108,6 +108,7 @@ function Inside({ id, go }: { id: string; go: (path: string) => void }) {
   useReturn(pc, lost, again);
 
   if (!state || !me) return null;
+  if (!pc && me.banned.length) return <Scene><h1>Not right now</h1><p>The host does not let you in. This page opens the PC as soon as you may come back.</p></Scene>;
   if (!pc) return <Scene><h1>This PC is gone</h1><p>It was deleted, or you are not invited.</p><button type="button" className="main" onClick={() => go("/")}>Back to all PCs</button></Scene>;
 
   const screen = pc.screens.find((s) => s.screen === at?.screen);

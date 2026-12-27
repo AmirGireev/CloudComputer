@@ -249,6 +249,7 @@ export class Rooms implements Desk {
     }
     const screen = this.screenOf(pc.id, number), part = which === undefined ? screen?.parts[0] : partOf(screen, Number(which));
     if (!screen || !part) throw new Error("This screen was closed.");
+    if (!this.store.canUse(client.person, pc)) return;
     if (client.ws.readyState === 1) this.show(client, pc.id, screen, part);
     this.changed();
   }
@@ -403,9 +404,9 @@ export class Rooms implements Desk {
       }
       if (m.t === "shared") {
         Object.assign(shown, { width: clamp(m.width, 2, 7680), height: clamp(m.height, 2, 4320) });
-        for (const viewer of this.viewers(pc, number)) this.tell(viewer, { t: "size", width: shown.width, height: shown.height });
         screen.own!.sound = m.sound === true;
         this.updateStreams(pc, number);
+        for (const viewer of this.viewers(pc, number)) this.tell(viewer, { t: "size", width: shown.width, height: shown.height });
       } else {
         const rest = screen.own!.allowed.filter((id) => id !== m.person);
         screen.own!.allowed = m.on === true && this.store.state.people[String(m.person)] ? [...rest, String(m.person)] : rest;
@@ -510,10 +511,15 @@ export class Rooms implements Desk {
     await this.pcs.state(pc).agent?.call({ op: "close", screen: number });
   }
 
-  kick(person: string, root?: string) {
-    for (const client of this.clients) if (client.person.id === person) root ? client.ws.close(1012, "changed") : client.ws.close(4001, "removed");
+  kick(person: string, root: string, reason: string) {
+    for (const client of this.clients) {
+      if (client.person.id !== person || !client.at || this.store.state.pcs[client.at.pc]?.root !== root) continue;
+      this.leave(client);
+      this.lose(client, reason);
+    }
     for (const [pc, open] of this.screens) {
-      if (root && this.store.state.pcs[pc]?.root !== root) continue;
+      if (this.store.state.pcs[pc]?.root !== root) continue;
+      for (const screen of open.values()) if (screen.own) screen.own.allowed = screen.own.allowed.filter((id) => id !== person);
       for (const [number, screen] of open) if ([person, helperOf(person), ownPcOf(person)].includes(screen.person)) void this.endScreen(pc, number).catch(() => {});
     }
   }
@@ -581,11 +587,11 @@ export class Rooms implements Desk {
     const online = new Map([...this.clients].map((c) => [c.person.id, null as Person["at"]]));
     for (const c of this.clients) if (c.at && !c.side && !online.get(c.person.id)) online.set(c.person.id, { ...c.at });
     const people = Object.values(this.store.state.people)
-      .filter((p) => person.host || p.host || p.roots.some((root) => roots.has(root)))
+      .filter((p) => person.host || p.host || p.id === person.id || p.roots.some((root) => roots.has(root) && !p.banned?.includes(root)))
       .map((p): Person => {
         const at = online.get(p.id) ?? null;
         const shown = at && visible.some((pc) => pc.id === at.pc) ? at : null;
-        return { id: p.id, name: p.name, color: p.color, host: p.host, starts: person.host ? p.starts ?? [] : [], uses: person.host ? p.roots : [], online: online.has(p.id), at: shown };
+        return { id: p.id, name: p.name, color: p.color, host: p.host, starts: person.host ? p.starts ?? [] : [], uses: person.host ? p.roots : [], banned: person.host || p.id === person.id ? p.banned ?? [] : [], online: online.has(p.id), at: shown };
       });
     const seated = new Set([...this.screens.values()].flatMap((open) => [...open.values()].map((screen) => screen.person)));
     for (const p of people.filter((p) => seated.has(helperOf(p.id)) || this.pointers.has(helperOf(p.id)))) people.push({ ...p, id: helperOf(p.id), name: `AI for ${p.name}`, host: false, online: false, at: null });

@@ -1,11 +1,10 @@
 // Holds the settings of the app and the settings of a single PC.
-import { UserMinus } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import type { HostSettings, Pc, Person, Rules } from "../../shared/protocol.ts";
+import type { HostSettings, Pc, Rules } from "../../shared/protocol.ts";
 import { api } from "./api.ts";
-import { live, useLive } from "./live.ts";
+import { useLive } from "./live.ts";
 import { useNews } from "./news.tsx";
-import { Face, Panel, QualityChoice, useTask } from "./parts.tsx";
+import { BanButton, Face, Panel, QualityChoice, useTask, whereIs } from "./parts.tsx";
 
 interface SliderProps {
   title: string;
@@ -66,13 +65,8 @@ export function PcSettings({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   const guests = state!.people.filter((p) => !p.host && !/^(ai|pc)-/.test(p.id) && p.uses.includes(root.id));
   const [draft, setDraft] = useState<Rules>(root.rules);
   const [starts, setStarts] = useState(() => guests.filter((p) => p.starts.includes(root.id)).map((p) => p.id));
-  const [leaving, setLeaving] = useState("");
   const [restart, setRestart] = useState(false);
   const { busy, run } = useTask();
-  const remove = (person: Person) => run("remove", () => api("DELETE", `pcs/${root.id}/people/${person.id}`)).then((ok) => {
-    setLeaving("");
-    if (ok) live.toast(`${person.name} was removed. The old invitation link no longer works.`);
-  });
   const save = () => {
     const { card, cardPicture, memoryGb } = root.rules, on = state!.pcs.some((p) => p.root === root.id && p.status === "on" && !p.own);
     const waits = on && (draft.card !== card || draft.cardPicture !== cardPicture || draft.memoryGb < memoryGb);
@@ -98,14 +92,9 @@ export function PcSettings({ pc, onClose }: { pc: Pc; onClose: () => void }) {
             <legend>People</legend>
             <ul className="rows compact">
               {guests.map((p) => (
-                <li key={p.id}><Face person={p} /><span>{p.name}<small>{p.online ? "Here now" : "Not here"}</small></span>
-                  {leaving === p.id ? (<>
-                    <button type="button" onClick={() => setLeaving("")}>Keep</button>
-                    <button type="button" className="danger" disabled={!!busy} onClick={() => void remove(p)}>Remove</button>
-                  </>) : (<>
-                    {!root.own && !draft.start && <label className="switch"><input type="checkbox" checked={starts.includes(p.id)} onChange={(e) => setStarts(e.target.checked ? [...starts, p.id] : starts.filter((id) => id !== p.id))} />May turn it on</label>}
-                    <button type="button" className="icon" title="Remove" aria-label={`Remove ${p.name}`} onClick={() => setLeaving(p.id)}><UserMinus /></button>
-                  </>)}
+                <li key={p.id}><Face person={p} /><span>{p.name}<small>{whereIs(p, root.id)}</small></span>
+                  {!root.own && !draft.start && !p.banned.includes(root.id) && <label className="switch"><input type="checkbox" checked={starts.includes(p.id)} onChange={(e) => setStarts(e.target.checked ? [...starts, p.id] : starts.filter((id) => id !== p.id))} />May turn it on</label>}
+                  <BanButton person={p} root={root.id} />
                 </li>
               ))}
             </ul>
