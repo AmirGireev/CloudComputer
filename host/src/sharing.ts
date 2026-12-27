@@ -1,5 +1,7 @@
 // Opens the host to the home network or, only when asked, to the internet.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
+import { Resolver } from "node:dns/promises";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { networkInterfaces } from "node:os";
@@ -12,6 +14,7 @@ import { docker, dockerEnv } from "./docker.ts";
 const TUNNEL = config.port === 4700 ? "cloudpc-tunnel" : `cloudpc-tunnel-${config.port}`;
 const NOTE = join(config.data, "tunnel.pid");
 const direct = existsSync(config.tunnel);
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const removeContainer = () => spawnSync("docker", ["rm", "-f", TUNNEL], { windowsHide: true, stdio: "ignore", timeout: 8000, env: dockerEnv() });
 
 function launch() {
@@ -23,19 +26,31 @@ function launch() {
   return child;
 }
 
+// A browser that asks for the new name too early remembers for minutes that it does not exist.
+async function known(address: string) {
+  const resolver = new Resolver({ timeout: 2000, tries: 1 });
+  resolver.setServers(["1.1.1.1", "8.8.8.8"]);
+  for (const end = Date.now() + 15_000; Date.now() < end; await pause(500)) {
+    if (await resolver.resolve4(new URL(address).hostname).then(() => true, () => false)) return;
+  }
+}
+
 export class ShareState {
-  state: Sharing = { home: false, internet: "off", problem: "" };
+  state: Sharing = { home: false, internet: "off", fixed: false, problem: "" };
   onChange = () => {};
   private home: Server | null = null;
   private tunnel: ChildProcess | null = null;
   address = "";
   private readonly wire: (server: Server) => void;
+  private readonly key: () => string;
 
-  constructor(wire: (server: Server) => void) {
+  constructor(wire: (server: Server) => void, key: () => string) {
     this.wire = wire;
+    this.key = key;
   }
 
   link(token: string, kind: "join" | "give" = "join") {
+    if (this.state.fixed && kind === "join") return `${config.site}/j/#${createHash("sha256").update(this.key()).digest("base64url").slice(0, 16)}.${token}`;
     const base = this.address || (this.state.home ? `http://${homeAddress()}:${config.homePort}` : `http://localhost:${config.port}`);
     return `${base}/${kind}/${token}`;
   }
@@ -68,7 +83,7 @@ export class ShareState {
       const found = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(tail);
       if (found && !this.address) {
         this.address = found[0];
-        this.set({ internet: "on" });
+        void this.announce(child, this.address);
       }
     });
     child.on("error", () => {});
@@ -76,8 +91,25 @@ export class ShareState {
       if (this.tunnel !== child) return;
       this.tunnel = null;
       this.address = "";
-      this.set({ internet: "off", problem: "The internet link stopped. Turn it on again to get a new one." });
+      this.set({ internet: "off", fixed: false, problem: "The internet link stopped. Turn it on again." });
     });
+  }
+
+  private async announce(child: ChildProcess, address: string) {
+    await known(address);
+    for (let wait = 30_000; this.tunnel === child; wait = Math.min(wait * 2, 600_000)) {
+      const fixed = await this.publish(address);
+      if (this.tunnel !== child) return;
+      this.set({ internet: "on", fixed });
+      if (fixed) return;
+      await new Promise((done) => setTimeout(done, wait).unref());
+    }
+  }
+
+  // The website only learns where this computer is right now, never who is invited.
+  private async publish(address: string) {
+    const answer = await fetch(`${config.site}/api/at`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: this.key(), address }), signal: AbortSignal.timeout(6000) }).catch(() => null);
+    return answer?.ok === true;
   }
 
   // A link that outlived its host would stay open, and versions before 1.1 ran it in Docker.
@@ -100,7 +132,7 @@ export class ShareState {
     const child = this.tunnel;
     this.tunnel = null;
     this.address = "";
-    this.set({ internet: "off", problem: "" });
+    this.set({ internet: "off", fixed: false, problem: "" });
     if (!child) return;
     if (direct) {
       child.kill();

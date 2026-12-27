@@ -85,7 +85,7 @@ class Share extends Watched {
     const line = new Line();
     this.line = line;
     line.listen((message) => this.hear(line, message));
-    line.onOpen = () => this.active && line.send({ t: "share", pc, title: this.active.title, ...this.size, steer: this.active.steer });
+    line.onOpen = () => this.active && line.send({ t: "share", pc, title: this.active.title, ...this.size, steer: this.active.steer, whole });
     line.start();
     this.take(first.value);
     this.timers = [window.setInterval(() => void this.still(), 125), window.setInterval(() => void this.thumb(), 4000)];

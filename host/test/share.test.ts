@@ -104,3 +104,27 @@ test("only somebody invited can show a computer, and the host can close it", asy
   await boss.guest.api("DELETE", `pcs/one/screens/${shown.screen}`);
   await until("the end", () => ann.guest.lost);
 });
+
+test("on a shared Windows PC the permission stays, but never grows from one window to everything", async () => {
+  store.state.pcs.own = { ...pc("own"), own: true };
+  host.pcs.live.set("own", { status: "off", note: "", agent: null });
+  const boss = await person("Boss", true), ben = await person("Ben", false, "own");
+  const show = async (whole: boolean) => {
+    boss.say({ t: "share", pc: "own", title: String(whole), width: 100, height: 100, steer: true, whole });
+    return (await until("the shown PC", () => ben.guest.state.pcs[0]?.screens.find((screen: any) => screen.own?.title === String(whole)))).own.allowed;
+  };
+  const allow = async (on: boolean) => {
+    boss.say({ t: "allow", person: ben.id, on });
+    await until("the change", () => ben.guest.state.pcs[0].screens[0]?.own.allowed.includes(ben.id) === on);
+  };
+  assert.deepEqual(await show(false), []);
+  await allow(true);
+  assert.deepEqual(await show(true), []);
+  assert.deepEqual(await show(false), [ben.id]);
+  await show(true);
+  await allow(true);
+  assert.deepEqual(await show(false), [ben.id]);
+  assert.deepEqual(await show(true), [ben.id]);
+  await allow(false);
+  assert.deepEqual(await show(false), []);
+});

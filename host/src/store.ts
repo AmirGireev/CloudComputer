@@ -34,6 +34,7 @@ export interface StoredPc {
   createdAt: number;
   given?: boolean;
   own?: boolean;
+  steers?: Record<string, "whole" | "window">;
   wall?: string;
   rules?: Partial<Rules>;
   twin?: StoredTwin;
@@ -48,6 +49,7 @@ export interface StoredPerson {
   roots: string[];
   starts?: string[];
   computer?: string;
+  pass?: string;
 }
 
 interface State {
@@ -58,6 +60,7 @@ interface State {
   homeOpen?: boolean;
   image?: string;
   identity?: string;
+  linkKey?: string;
 }
 
 interface OldState {
@@ -125,6 +128,14 @@ export class Store {
     return this.state.identity;
   }
 
+  linkKey() {
+    if (!this.state.linkKey) {
+      this.state.linkKey = secret();
+      this.save();
+    }
+    return this.state.linkKey;
+  }
+
   get settings(): Settings {
     return { running: config.running, autostart: false, ...this.state.settings };
   }
@@ -134,12 +145,12 @@ export class Store {
     return { people: MOST_PEOPLE, screens: MOST_SCREENS, memoryGb: config.memoryGb, cpus: config.cpus, card: false, cardPicture: false, quality: "normal", copies: 5, start: false, programs: true, invite: true, ...own, ...(pc?.own && { copies: 0, start: false, programs: false }) };
   }
 
-  addPerson(name: string, host: boolean, root?: string) {
+  addPerson(name: string, host: boolean, root?: string, pass?: string) {
     const near = Object.values(this.state.people).filter((p) => p.host || !root || p.roots.includes(root));
     const taken = (color: string) => near.reduce((sum, p) => sum + (p.color === color ? (p.host ? 2 : 1) : 0), 0);
     const color = COLORS.reduce((best, next) => (taken(next) < taken(best) ? next : best));
     const key = secret();
-    const person: StoredPerson = { id: shortId(), name, color, host, secret: hash(key), roots: root ? [root] : [] };
+    const person: StoredPerson = { id: shortId(), name, color, host, secret: hash(key), roots: root ? [root] : [], ...(pass && { pass: hash(pass) }) };
     this.state.people[person.id] = person;
     this.save();
     return { person, cookie: `${person.id}.${key}` };
@@ -148,7 +159,11 @@ export class Store {
   personFrom(cookie: string | undefined) {
     const [id, key] = (cookie ?? "").split(".");
     const person = id && Object.hasOwn(this.state.people, id) ? this.state.people[id] : undefined;
-    return person && key && same(person.secret, hash(key)) ? person : null;
+    return person && key && (same(person.secret, hash(key)) || (person.pass && same(person.pass, hash(key)))) ? person : null;
+  }
+
+  personWith(pass: string) {
+    return Object.values(this.state.people).find((person) => person.pass && same(person.pass, hash(pass)));
   }
 
   canUse(person: StoredPerson, pc: StoredPc) {

@@ -102,6 +102,7 @@ export interface HostSettings extends Settings {
 export interface Sharing {
   home: boolean;
   internet: "off" | "starting" | "on";
+  fixed: boolean;
   problem: string;
 }
 
@@ -207,7 +208,7 @@ export type ToServer =
   | { t: "keyframe" }
   | { t: "menu" }
   | { t: "watchOnly"; on: boolean; part?: number }
-  | { t: "share"; pc: string; title: string; width: number; height: number; steer: boolean }
+  | { t: "share"; pc: string; title: string; width: number; height: number; steer: boolean; whole?: boolean }
   | { t: "shared"; width: number; height: number }
   | { t: "mouse"; x: number; y: number; down: boolean; caught?: boolean }
   | { t: "allow"; person: string; on: boolean };

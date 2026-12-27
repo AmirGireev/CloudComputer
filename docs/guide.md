@@ -4,7 +4,7 @@ How to start Cloud-PC, everything it can do and how it works. The short version 
 
 ## Start
 
-**Windows app:** run `Cloud-PC-Setup.exe` from the [latest release](https://github.com/AmirGireev/CloudComputer/releases/latest). It opens in its own window, starts [Docker Desktop](https://www.docker.com/products/docker-desktop/) for you, or shows where to get it. The first time, click **Set up Linux**. It downloads about 1.8 GB once, needs about 7 GB of space and takes 10 to 30 minutes, longest if Docker stores its data on a hard disk.
+**Windows app:** run `Cloud-PC-Setup.exe` from the [latest release](https://github.com/AmirGireev/CloudComputer/releases/latest). It opens in its own window. Linux PCs need [Docker Desktop](https://www.docker.com/products/docker-desktop/), and Cloud-PC opens it when you turn one on or make a new one. The first time, click **Start Docker** and **Set up Linux**. It downloads about 1.8 GB once, needs about 7 GB of space and takes 10 to 30 minutes, longest if Docker stores its data on a hard disk.
 
 Close the window and the PCs keep running. Open or quit Cloud-PC with its symbol next to the clock.
 
@@ -57,7 +57,9 @@ Nobody but your own computer, until you change it under **Invite**.
 | --- | --- | --- |
 | Off | This computer | |
 | My home network | Devices on the same Wi-Fi with the link | Plain http, so no sound and a simpler picture |
-| The internet | Anyone with the link | Temporary Cloudflare address, starts only when you turn it on. The Windows app needs no Docker for it |
+| The internet | Anyone with the link | Goes through Cloudflare, starts only when you turn it on. The Windows app needs no Docker for it |
+
+The internet link always stays the same, so you send it once. While your computer is off, it says so and opens the PC as soon as it is back. Friends type their name once in each browser, and whoever may control your Windows PC may do so the next time too. **New link** ends the old one. Behind it, the website keeps the current address of your computer for up to 30 days, but not who is invited or what you do. If the website cannot be reached, you get a link that works until you turn it off.
 
 A shared PC cannot reach your files, your computer or your home network, only the internet. The one exception is **My own PC**: whoever you allow to control your whole screen there can do what you can do on it, until you stop. Everyone with the link has full rights inside the shared PC, so send it only to people you trust, and do not sign in to important accounts there. Guests can fill your disk or use your internet connection.
 
@@ -84,7 +86,7 @@ browser  <-- video, sound, input -->  host (Node.js)  <-->  agent in each PC (Py
 - `host/` serves the page, checks who may do what, controls Docker and talks to the AI services.
 - `image/` is the Linux desktop (Debian, Xfce). `image/agent/` runs one virtual screen per person, streams it and keeps everybody's keyboard focus apart.
 - `image/agent/look/desktop.so` is built from `desktop.c` next to it, because the PCs have no compiler. It needs GTK 3 on Debian: `gcc -shared -fPIC -O2 -s desktop.c -o desktop.so $(pkg-config --cflags --libs gtk+-3.0 gio-unix-2.0) -ldl`.
-- `site/` is the website with the download.
+- `site/` is the website with the download. `site/j/` opens fixed links, and `site/api/at.mjs` keeps the addresses in a Redis storage, which Vercel connects through `KV_REST_API_URL` and `KV_REST_API_TOKEN`. Set `CLOUDPC_SITE` to use your own website.
 - `media/` has the pictures of the README.
 - A copy is a Docker commit. Bringing it back compares each file with the state before the copy, like Git does.
 - The history keeps each version of a file once, for up to 14 days and 5 GB. It covers the home folder and programs, but not browser logins, settings of programs or files over 512 MB.

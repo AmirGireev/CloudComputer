@@ -1,0 +1,29 @@
+<!-- The page behind a fixed invitation link. -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Join on Cloud-PC</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#131a4a">
+  <meta property="og:title" content="You are invited to a Cloud-PC">
+  <meta property="og:description" content="Open the link to join. Nothing is installed on your device.">
+  <meta property="og:image" content="https://cloudcomputer-site.vercel.app/together.webp">
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/j/open.js" type="module"></script>
+</head>
+<body class="door">
+  <main>
+    <img src="/icon.svg" alt="" width="52" height="52">
+    <h1 role="status">Connecting</h1>
+    <p hidden></p>
+    <form hidden>
+      <label>Your name<input name="name" required maxlength="40" autocomplete="given-name"></label>
+      <button type="submit" class="download">Join</button>
+    </form>
+    <noscript><p>Please turn on JavaScript to join.</p></noscript>
+  </main>
+</body>
+</html>

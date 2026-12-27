@@ -20,7 +20,7 @@ interface Client {
   needsKey: boolean;
   phone: boolean;
   alive: boolean;
-  shares: { pc: string; screen: number } | null;
+  shares: { pc: string; screen: number; whole: boolean } | null;
 }
 
 interface OpenPart extends Part {
@@ -44,7 +44,7 @@ const clamp = (value: unknown, low: number, high: number) => Math.max(low, Math.
 
 export class Rooms implements Desk {
   helper: (person: string) => Helper | null = () => null;
-  sharing: () => Sharing = () => ({ home: false, internet: "off", problem: "" });
+  sharing: () => Sharing = () => ({ home: false, internet: "off", fixed: false, problem: "" });
   settings: () => HostSettings | null = () => null;
   twin: (pc: StoredPc) => Twin | null = () => null;
   private clients = new Set<Client>();
@@ -327,10 +327,20 @@ export class Rooms implements Desk {
     const open = this.screens.get(pc.id)!;
     let screen = FIRST_OWN;
     while (open.has(screen)) screen++;
+    const whole = m.whole === true, allowed = pc.own ? Object.entries(pc.steers ?? {}).filter(([id, may]) => (!whole || may === "whole") && this.store.state.people[id]?.roots.includes(pc.root)).map(([id]) => id) : [];
     const part = fresh({ part: 0, width: clamp(m.width, 2, 7680), height: clamp(m.height, 2, 4320), watchOnly: true });
-    open.set(screen, { screen, person: owner, phone: false, parts: [part], sound: false, from: client, own: { title: String(m.title).slice(0, 80), steer: m.steer === true, allowed: [], caught: false } });
-    client.shares = { pc: pc.id, screen };
+    open.set(screen, { screen, person: owner, phone: false, parts: [part], sound: false, from: client, own: { title: String(m.title).slice(0, 80), steer: m.steer === true, allowed, caught: false } });
+    client.shares = { pc: pc.id, screen, whole };
     this.changed();
+  }
+
+  // Whoever may use one window must not get the whole computer the next time.
+  private remember(id: string, person: string, on: boolean, whole: boolean) {
+    const pc = this.store.state.pcs[id];
+    if (!pc?.own) return;
+    const { [person]: before, ...rest } = pc.steers ?? {};
+    pc.steers = on ? { ...rest, [person]: whole || before === "whole" ? "whole" : "window" } : rest;
+    this.store.save();
   }
 
   private stopSharing(client: Client, reason?: string) {
@@ -392,6 +402,7 @@ export class Rooms implements Desk {
       } else {
         const rest = screen.own!.allowed.filter((id) => id !== m.person);
         screen.own!.allowed = m.on === true && this.store.state.people[String(m.person)] ? [...rest, String(m.person)] : rest;
+        this.remember(pc, String(m.person), screen.own!.allowed.includes(String(m.person)), client.shares.whole);
         if (m.on !== true) this.tell(client, { t: "steer", act: { gone: true } });
       }
       return this.changed();

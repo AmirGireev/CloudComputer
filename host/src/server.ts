@@ -39,8 +39,9 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     if (setup.state.image !== "ready") throw new Error("Linux is not set up yet.");
     return setup.image;
   }, () => setup.cardOptions());
+  pcs.needDocker = (waiting, background) => setup.need(waiting, background);
   const rooms = new Rooms(store, pcs);
-  const share = new ShareState(wire);
+  const share = new ShareState(wire, () => store.linkKey());
   const helpers = new Helpers(rooms, config.addresses);
   const handover = new Handover(pcs);
   const incoming = new Incoming(pcs);
@@ -95,7 +96,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     response.setHeader("Set-Cookie", `${COOKIE}=${cookie}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${safe}`);
   }
 
-  async function bodyOf(request: IncomingMessage): Promise<Record<string, any>> {
+  async function bodyOf(request: IncomingMessage, form = false): Promise<Record<string, any>> {
     const parts: Buffer[] = [];
     let size = 0;
     for await (const part of request) {
@@ -104,6 +105,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
       if (size > 1_000_000) throw new Refused(413, "That is too much at once.");
     }
     const text = Buffer.concat(parts).toString();
+    if (form) return Object.fromEntries(new URLSearchParams(text));
     try {
       const value = text ? JSON.parse(text) : {};
       if (value && typeof value === "object") return value;
@@ -459,6 +461,24 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     throw new Refused(404, "Not found.");
   }
 
+  // The fixed link lives on the website, so its page may ask here who somebody is and then sign them in.
+  async function welcome(request: IncomingMessage, response: ServerResponse, entering: boolean) {
+    if (request.method !== "POST" || request.headers.origin !== config.site) throw new Refused(403, "This request came from another website.");
+    response.setHeader("Access-Control-Allow-Origin", config.site);
+    const body = await bodyOf(request, entering), pass = String(body.pass), pc = invitedTo(String(body.token));
+    if (!/^[\w-]{32,64}$/.test(pass)) throw new Refused(400, "That request could not be read.");
+    let person = store.personWith(pass);
+    if (!person && body.name && !entering) person = store.addPerson(cleanName(body.name, "Guest"), false, pc.id, pass).person;
+    if (person && !person.roots.includes(pc.id)) {
+      person.roots.push(pc.id);
+      store.save();
+    }
+    if (!entering) return reply(response, 200, { name: pc.name, known: !!person });
+    if (!person) throw new Refused(401, "Open your invitation link to join.");
+    signIn(response, request, `${person.id}.${pass}`);
+    response.writeHead(303, { Location: `/pc/${pc.id}` }).end();
+  }
+
   async function sendDownload(response: ServerResponse, name: string, work: () => Promise<void>) {
     response.setHeader("Content-Type", "application/octet-stream");
     response.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(name).replaceAll("'", "%27")}`);
@@ -485,7 +505,8 @@ export function createHost(store = new Store(config.data), canAutostart = false)
         response.writeHead(303, { Location: "/" }).end();
       } else if (url.pathname.startsWith("/twin/")) {
         response.writeHead(302, { Location: `/pc/${twins.local(url.pathname.slice(6))?.id ?? ""}${url.search}` }).end();
-      } else if (url.pathname.startsWith("/api/")) await api(request, response, url);
+      } else if (url.pathname === "/welcome" || url.pathname === "/welcome/in") await welcome(request, response, url.pathname.endsWith("/in"));
+      else if (url.pathname.startsWith("/api/")) await api(request, response, url);
       else if (request.method === "GET") sendPage(url.pathname, response);
       else response.writeHead(405).end();
     } catch (problem) {

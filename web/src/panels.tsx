@@ -46,7 +46,7 @@ function Reach({ sharing }: { sharing: Sharing }) {
     <fieldset>
       <legend>Who can reach it</legend>
       <label className="switch"><input type="checkbox" checked={sharing.home} disabled={busy === "share"} onChange={(e) => share({ home: e.target.checked })} /><span>My home network<small>Devices on the same Wi-Fi</small></span></label>
-      <label className="switch"><input type="checkbox" checked={sharing.internet !== "off"} disabled={busy === "share"} onChange={(e) => share({ internet: e.target.checked })} /><span>The internet<small>{sharing.internet === "starting" ? "Getting a link" : "A new link through Cloudflare each time"}</small></span></label>
+      <label className="switch"><input type="checkbox" checked={sharing.internet !== "off"} disabled={busy === "share"} onChange={(e) => share({ internet: e.target.checked })} /><span>The internet<small>{sharing.internet === "starting" ? "Getting a link" : sharing.internet === "off" ? "Anyone with the link" : sharing.fixed ? "The link always stays the same" : "This link changes the next time"}</small></span></label>
       {sharing.problem && <p className="warn">{sharing.problem}</p>}
     </fieldset>
   );
@@ -57,12 +57,12 @@ export function Invite({ pc, onClose }: { pc: Pc; onClose: () => void }) {
   const [link, setLink] = useState("");
   const { run } = useTask();
   const sharing = state!.sharing;
-  const others = state!.people.filter((p) => p.id !== state!.me && (p.online || !p.host));
+  const others = state!.people.filter((p) => p.id !== state!.me && !/^(ai|pc)-/.test(p.id) && (p.online || !p.host));
   const token = state!.invites[pc.root];
 
   useEffect(() => {
     void run("load", async () => setLink((await api<{ link: string }>("GET", `pcs/${pc.id}/link`)).link));
-  }, [pc.id, token, sharing?.home, sharing?.internet]);
+  }, [pc.id, token, sharing?.home, sharing?.internet, sharing?.fixed]);
 
   const reach = sharing?.internet === "on" ? "Works from anywhere." : sharing?.home ? "Works in your home network." : sharing ? "Works only on this computer until you open it below." : "";
 
@@ -83,7 +83,7 @@ export function Invite({ pc, onClose }: { pc: Pc; onClose: () => void }) {
           ))}
         </ul>
       )}
-      {sharing && <footer><button type="button" onClick={() => void run("renew", () => api("POST", `pcs/${pc.root}/link`)).then((ok) => ok && live.toast("The old link no longer works"))}><RefreshCw />Replace link</button></footer>}
+      {sharing && <footer><button type="button" onClick={() => void run("renew", () => api("POST", `pcs/${pc.root}/link`)).then((ok) => ok && live.toast("The old link no longer works"))}><RefreshCw />New link</button></footer>}
     </Panel>
   );
 }
