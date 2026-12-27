@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { config } from "../src/config.ts";
+import { deviceOf } from "../src/device.ts";
 import { createHost } from "../src/server.ts";
 import { ShareState } from "../src/sharing.ts";
 import { secret, Store } from "../src/store.ts";
@@ -105,6 +106,22 @@ test("the shown link is the fixed one as long as the website knows the address",
   const id = createHash("sha256").update(store.linkKey()).digest("base64url").slice(0, 16);
   assert.equal(host.share.link("abc"), `${config.site}/j/#${id}.abc`);
   assert.match(host.share.link("abc", "give"), /\/give\/abc$/);
+});
+
+test("the same name in another browser gets a number", () => {
+  const fresh = mkdtempSync(join(tmpdir(), "cloudpc-names-")), first = new Store(fresh);
+  try {
+    assert.deepEqual([1, 2, 3].map(() => first.addPerson("Amy", false).person.name), ["Amy", "Amy (2)", "Amy (3)"]);
+    for (const known of Object.values(first.state.people)) known.name = "Amy";
+    first.save();
+    const names = Object.values(new Store(fresh).state.people).map((known) => known.name);
+    assert.equal(names[0], "Amy");
+    assert.equal(new Set(names).size, 3);
+  } finally {
+    rmSync(fresh, { recursive: true, force: true });
+  }
+  assert.equal(deviceOf("Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"), "iPhone, Safari");
+  assert.equal(deviceOf("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"), "Android, Chrome");
 });
 
 test("the internet link comes back after a start, but not once it was switched off", async () => {

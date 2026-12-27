@@ -7,6 +7,7 @@ import type { MergeChoice, Rules, Settings } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
 import { Helpers } from "./helper.ts";
 import { Incoming } from "./incoming.ts";
+import { deviceOf } from "./device.ts";
 import { cleanName, Pcs } from "./pcs.ts";
 import { Rooms } from "./rooms.ts";
 import { SetupState } from "./setup.ts";
@@ -238,7 +239,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
     if (!person) throw new Refused(401, "Open your invitation link to join.");
     if (area === "me") {
       if (method === "PATCH") {
-        person.name = cleanName((await bodyOf(request)).name, person.name);
+        person.name = store.freeFor(cleanName((await bodyOf(request)).name, person.name), person.id);
         store.save();
         rooms.changed();
       }
@@ -515,7 +516,7 @@ export function createHost(store = new Store(config.data), canAutostart = false)
       if (request.url === "/peer") return void sockets.handleUpgrade(request, socket, head, (ws) => void peers.wrap(createWebSocketStream(ws), false));
       const person = personOf(request);
       if (request.url !== "/live" || !request.headers.origin || !sameSite(request) || !person) return void socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
-      sockets.handleUpgrade(request, socket, head, (ws) => rooms.connect(ws, person));
+      sockets.handleUpgrade(request, socket, head, (ws) => rooms.connect(ws, person, deviceOf(request.headers["user-agent"])));
     });
   }
 

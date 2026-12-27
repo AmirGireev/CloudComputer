@@ -2,6 +2,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { freeName } from "../../shared/names.ts";
 import type { Rules, Settings } from "../../shared/protocol.ts";
 import { config } from "./config.ts";
 
@@ -51,6 +52,7 @@ export interface StoredPerson {
   banned?: string[];
   computer?: string;
   pass?: string;
+  device?: string;
 }
 
 interface State {
@@ -114,7 +116,9 @@ export class Store {
       if (!rules!.copy) rules!.copies = 0;
       delete rules!.copy;
     }
-    if (Object.keys(rules).length || allowed.length || switched.length) this.save();
+    const names = new Set<string>(), twice = Object.values(this.state.people).filter(({ name }) => names.has(name) || !names.add(name));
+    for (const person of twice) person.name = this.freeFor(person.name);
+    if (Object.keys(rules).length || allowed.length || switched.length || twice.length) this.save();
   }
 
   save() {
@@ -152,10 +156,16 @@ export class Store {
     const taken = (color: string) => near.reduce((sum, p) => sum + (p.color === color ? (p.host ? 2 : 1) : 0), 0);
     const color = COLORS.reduce((best, next) => (taken(next) < taken(best) ? next : best));
     const key = secret();
-    const person: StoredPerson = { id: shortId(), name, color, host, secret: hash(key), roots: root ? [root] : [], ...(pass && { pass: hash(pass) }) };
+    const person: StoredPerson = { id: shortId(), name: this.freeFor(name), color, host, secret: hash(key), roots: root ? [root] : [], ...(pass && { pass: hash(pass) }) };
     this.state.people[person.id] = person;
     this.save();
     return { person, cookie: `${person.id}.${key}` };
+  }
+
+  // Two people with one name could not be told apart when one of them may do more.
+  freeFor(name: string, self?: string) {
+    const taken = new Set(Object.values(this.state.people).filter((p) => p.id !== self).map((p) => p.name));
+    return taken.has(name) ? freeName(name, taken) : name;
   }
 
   personFrom(cookie: string | undefined) {

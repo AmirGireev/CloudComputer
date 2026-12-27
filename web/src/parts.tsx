@@ -80,7 +80,7 @@ export function Face({ person }: { person: Person }) {
   return <span className="face" style={{ background: person.color }} title={person.name} data-online={person.online}>{[...person.name.trim()][0]?.toUpperCase() ?? "?"}</span>;
 }
 
-export const whereIs = (person: Person, root: string) => (person.banned.includes(root) ? "Banned" : person.online ? "Here now" : "Not here");
+export const whereIs = (person: Person, root: string) => [person.banned.includes(root) ? "Banned" : person.online ? "Here now" : "Not here", person.device].filter(Boolean).join(", ");
 
 export function BanButton({ person, root }: { person: Person; root: string }) {
   const { busy, run } = useTask(), banned = person.banned.includes(root);

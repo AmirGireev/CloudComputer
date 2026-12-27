@@ -187,7 +187,11 @@ export class Rooms implements Desk {
     } else if (louder) agent!.send({ op: "sound", screen: number, on: sound });
   }
 
-  connect(ws: WebSocket, person: StoredPerson) {
+  connect(ws: WebSocket, person: StoredPerson, device = "") {
+    if (device && person.device !== device) {
+      person.device = device;
+      this.store.save();
+    }
     const client: Client = { ws, person, at: null, side: false, codec: "jpeg", sound: false, thumbs: false, needsKey: true, phone: false, alive: true, shares: null };
     ws.on("pong", () => (client.alive = true));
     this.clients.add(client);
@@ -599,7 +603,7 @@ export class Rooms implements Desk {
       .map((p): Person => {
         const at = online.get(p.id) ?? null;
         const shown = at && visible.some((pc) => pc.id === at.pc) ? at : null;
-        return { id: p.id, name: p.name, color: p.color, host: p.host, starts: person.host ? p.starts ?? [] : [], uses: person.host ? p.roots : [], banned: person.host || p.id === person.id ? p.banned ?? [] : [], online: online.has(p.id), at: shown };
+        return { id: p.id, name: p.name, color: p.color, host: p.host, starts: person.host ? p.starts ?? [] : [], uses: person.host ? p.roots : [], banned: person.host || p.id === person.id ? p.banned ?? [] : [], online: online.has(p.id), device: person.host ? p.device ?? "" : "", at: shown };
       });
     const seated = new Set([...this.screens.values()].flatMap((open) => [...open.values()].map((screen) => screen.person)));
     for (const p of people.filter((p) => seated.has(helperOf(p.id)) || this.pointers.has(helperOf(p.id)))) people.push({ ...p, id: helperOf(p.id), name: `AI for ${p.name}`, host: false, online: false, at: null });

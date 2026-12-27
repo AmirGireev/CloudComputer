@@ -13,6 +13,7 @@ export interface Person {
   uses: string[];
   banned: string[];
   online: boolean;
+  device: string;
   at: { pc: string; screen: number; part: number } | null;
 }
 

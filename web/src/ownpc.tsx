@@ -5,7 +5,7 @@ import type { Pc } from "../../shared/protocol.ts";
 import { Backdrop } from "./backdrop.tsx";
 import { live, useLive } from "./live.ts";
 import { Invite } from "./panels.tsx";
-import { Panel, QualityChoice, useTask } from "./parts.tsx";
+import { Panel, QualityChoice, useTask, whereIs } from "./parts.tsx";
 import { PcSettings } from "./rules.tsx";
 import { bridge, canShow, share, useQuality, useShare, useSound, useWaits, type Source } from "./share.ts";
 
@@ -102,16 +102,16 @@ function Showing({ pc, onStop }: { pc: Pc; onStop?: () => void }) {
   const { state } = useLive();
   const active = useShare();
   const own = shownBy(pc, state!.me);
-  const others = state!.people.filter((person) => person.id !== state!.me && !/^(ai|pc)-/.test(person.id) && person.uses.includes(pc.root) && !person.banned.includes(pc.root) && (person.online || own?.allowed.includes(person.id)));
+  const others = state!.people.filter((person) => person.id !== state!.me && !/^(ai|pc)-/.test(person.id) && person.uses.includes(pc.root) && !person.banned.includes(pc.root)).sort((a, b) => Number(b.online) - Number(a.online));
   return (<>
     <p>{active?.live ? `Everyone on ${pc.name} sees: ${active.title}` : `Nothing is recorded until somebody opens it: ${active?.title}`}</p>
     {active?.steer ? (
       <fieldset>
         <legend>Who may control it</legend>
         {others.map((person) => (
-          <label key={person.id} className="switch"><input type="checkbox" checked={own?.allowed.includes(person.id) ?? false} onChange={(e) => share.allow(person.id, e.target.checked)} /><span>{person.name}{!person.online && <small>Not here right now</small>}</span></label>
+          <label key={person.id} className="switch"><input type="checkbox" checked={own?.allowed.includes(person.id) ?? false} onChange={(e) => share.allow(person.id, e.target.checked)} /><span>{person.name}<small>{whereIs(person, pc.root)}</small></span></label>
         ))}
-        <p className="quiet">{others.length ? "They can open your files and programs, so only allow people you trust." : "Nobody else is here right now."}</p>
+        <p className="quiet">{others.length ? "They can open your files and programs, so only allow people you trust." : "Nobody has opened your link yet."}</p>
       </fieldset>
     ) : <p className="quiet">Others can only watch.</p>}
     <OwnQuality />
@@ -133,11 +133,11 @@ export function ShowingBar() {
   if (!active) return null;
   const names = own?.allowed.map((id) => state!.people.find((person) => person.id === id)?.name).filter(Boolean) ?? [];
   if (asking[0]) {
-    const { id, name } = asking[0];
+    const { id, name, device } = asking[0];
     return (
       <div className="showing" role="alert">
         <MousePointerClick />
-        <span>{name} wants to control it{active.whole && <small>This includes your files and programs</small>}</span>
+        <span>{name} wants to control it<small>{[device, active.whole && "includes your files and programs"].filter(Boolean).join(", ")}</small></span>
         <button type="button" onClick={() => share.allow(id, true)}>Allow</button>
         <button type="button" onClick={() => share.allow(id, false)}>No</button>
       </div>
