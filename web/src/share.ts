@@ -23,6 +23,7 @@ interface AppBridge {
   steer(act: Steer): void;
   showing(on: boolean): void;
   arrived(names: string[]): void;
+  asks(name: string): void;
   pointers(list: Pointer[]): void;
   onMouse(moved: (mouse: { x: number; y: number; down: boolean; caught: boolean }) => void): void;
   news(): Promise<News | null>;

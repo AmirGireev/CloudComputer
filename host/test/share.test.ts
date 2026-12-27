@@ -69,7 +69,15 @@ test("an own computer is shown, controlled only when allowed and gone after stop
   await wait(150);
   assert.deepEqual(ann.steps, []);
 
+  const asked = () => ben.guest.state.pcs[0].screens.find((screen: any) => screen.own)?.own.asked.join();
+  ben.say({ t: "ask" });
+  await until("the question", () => asked() === ben.id);
+  ann.say({ t: "allow", person: ben.id, on: false });
+  await until("the no", () => asked() === "");
+  ben.say({ t: "ask" });
+  await until("the second question", () => asked() === ben.id);
   ann.say({ t: "allow", person: ben.id, on: true });
+  await until("the answer", () => asked() === "");
   await until("the permission", () => ben.guest.state.pcs[0].screens.find((screen: any) => screen.own)?.own.allowed.includes(ben.id));
   ben.say({ t: "pointer", x: 960, y: 540, buttons: 1 });
   ben.say({ t: "key", sym: 97, down: true });

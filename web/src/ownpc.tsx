@@ -1,6 +1,6 @@
 // Lets a person show their own computer to the others, choose who may control it and stop at any time.
-import { AppWindow, ArrowLeft, Monitor, Settings, UserPlus } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { AppWindow, ArrowLeft, Monitor, MousePointerClick, Settings, UserPlus } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Pc } from "../../shared/protocol.ts";
 import { Backdrop } from "./backdrop.tsx";
 import { live, useLive } from "./live.ts";
@@ -109,7 +109,7 @@ function Showing({ pc, onStop }: { pc: Pc; onStop?: () => void }) {
       <fieldset>
         <legend>Who may control it</legend>
         {others.map((person) => (
-          <label key={person.id} className="switch"><input type="checkbox" checked={own?.allowed.includes(person.id) ?? false} onChange={(e) => share.allow(person.id, e.target.checked)} />{person.name}</label>
+          <label key={person.id} className="switch"><input type="checkbox" checked={own?.allowed.includes(person.id) ?? false} onChange={(e) => share.allow(person.id, e.target.checked)} /><span>{person.name}{!person.online && <small>Not here right now</small>}</span></label>
         ))}
         <p className="quiet">{others.length ? "They can open your files and programs, so only allow people you trust." : "Nobody else is here right now."}</p>
       </fieldset>
@@ -124,9 +124,25 @@ function Showing({ pc, onStop }: { pc: Pc; onStop?: () => void }) {
 export function ShowingBar() {
   const active = useShare();
   const { state } = useLive();
+  const own = shownBy(state?.pcs.find((pc) => pc.id === active?.pc), state?.me ?? ""), told = useRef<string[]>([]);
+  const asking = state?.people.filter((person) => own?.asked.includes(person.id)) ?? [], ids = asking.map((person) => person.id).join();
+  useEffect(() => {
+    for (const person of asking) if (!told.current.includes(person.id)) bridge?.asks(person.name);
+    told.current = asking.map((person) => person.id);
+  }, [ids]);
   if (!active) return null;
-  const own = shownBy(state?.pcs.find((pc) => pc.id === active.pc), state?.me ?? "");
   const names = own?.allowed.map((id) => state!.people.find((person) => person.id === id)?.name).filter(Boolean) ?? [];
+  if (asking[0]) {
+    const { id, name } = asking[0];
+    return (
+      <div className="showing" role="alert">
+        <MousePointerClick />
+        <span>{name} wants to control it{active.whole && <small>This includes your files and programs</small>}</span>
+        <button type="button" onClick={() => share.allow(id, true)}>Allow</button>
+        <button type="button" onClick={() => share.allow(id, false)}>No</button>
+      </div>
+    );
+  }
   return (
     <div className="showing" role="status">
       {active.whole ? <Monitor /> : <AppWindow />}

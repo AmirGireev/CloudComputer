@@ -116,6 +116,12 @@ function answerPage() {
     note.on("click", openWindow);
     note.show();
   });
+  ipcMain.on("asks", (event, name: string) => {
+    if (!trusted(event) || !showing || win?.isFocused()) return;
+    const note = new Notification({ title: `${String(name)} wants to control your PC`, body: "Click to open Cloud-PC and answer.", icon: picture("icon.png") });
+    note.on("click", openWindow);
+    note.show();
+  });
   let watching: NodeJS.Timeout | undefined;
   ipcMain.on("showing", (event, on: boolean) => {
     if (!trusted(event)) return;

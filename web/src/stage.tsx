@@ -60,6 +60,17 @@ export function Stage({ line = live, float = false, full = false, target, volume
   const own = pc?.screens.find((s) => s.screen === at)?.own, caught = !phone && !!own?.caught && own.allowed.includes(state?.me ?? ""), caughtRef = useRef(caught);
   caughtRef.current = caught;
   const [turning, setTurning] = useState(false);
+  const me = state?.me ?? "", pleaded = !!own?.asked.includes(me), barred = !!own && screen?.person !== `pc-${me}` && !own.allowed.includes(me), barredRef = useRef(barred);
+  const [tried, setTried] = useState(0);
+  useEffect(() => {
+    if (barredRef.current && !barred && own) live.toast("You can control it now.");
+    barredRef.current = barred;
+    setTried(0);
+  }, [barred]);
+  useEffect(() => {
+    const timer = tried && !pleaded ? setTimeout(() => setTried(0), 8000) : 0;
+    return () => clearTimeout(timer);
+  }, [tried, pleaded]);
   useEffect(() => {
     const check = () => setTurning(document.pointerLockElement === canvas.current);
     document.addEventListener("pointerlockchange", check);
@@ -176,7 +187,7 @@ export function Stage({ line = live, float = false, full = false, target, volume
       view: () => viewRef.current,
       setView,
       leave: () => document.querySelector<HTMLElement>(".shelf button, .tab button")?.focus(),
-      touched: (at, long) => setTouch({ ...at, long, key: performance.now() }),
+      touched: (at, long) => !barredRef.current && setTouch({ ...at, long, key: performance.now() }),
       caught: () => caughtRef.current,
       cross: (e) => pair?.cross(e) ?? null,
       carry: phone ? undefined : carryFrom(target.pc, () => number.current, setCarried),
@@ -204,6 +215,7 @@ export function Stage({ line = live, float = false, full = false, target, volume
       tabIndex={0}
       role="application"
       aria-label="Screen of the shared PC. Press Control, Alt and Home to leave it."
+      onPointerDown={() => barred && setTried(Date.now())}
       onDragOver={(e) => {
         if (own || !e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
@@ -232,6 +244,12 @@ export function Stage({ line = live, float = false, full = false, target, volume
       </div>
       {waiting && <div className="veil" role="status"><span className="working" />{waiting}</div>}
       {caught && !turning && !waiting && <p className="look">Click to look around. Esc frees your mouse.</p>}
+      {barred && (tried > 0 || pleaded) && !waiting && (
+        <div className="barred" role="status">
+          <span>{pleaded ? "Waiting for a yes" : "You can only watch"}</span>
+          {own!.steer && !pleaded && <button type="button" onClick={() => line.send({ t: "ask" })}>Ask to control</button>}
+        </div>
+      )}
       {dropping && <div className="veil drop">Drop to copy to the desktop</div>}
     </div>
     {typing && <PhoneKeys line={line} onClose={() => onTyping?.(false)} />}

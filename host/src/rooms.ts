@@ -335,7 +335,7 @@ export class Rooms implements Desk {
     while (open.has(screen)) screen++;
     const whole = m.whole === true, allowed = pc.own ? Object.entries(pc.steers ?? {}).filter(([id, may]) => (!whole || may === "whole") && this.store.state.people[id]?.roots.includes(pc.root)).map(([id]) => id) : [];
     const part = fresh({ part: 0, width: clamp(m.width, 2, 7680), height: clamp(m.height, 2, 4320), watchOnly: true });
-    open.set(screen, { screen, person: owner, phone: false, parts: [part], sound: false, from: client, own: { title: String(m.title).slice(0, 80), steer: m.steer === true, allowed, sound: m.sound === true, caught: false } });
+    open.set(screen, { screen, person: owner, phone: false, parts: [part], sound: false, from: client, own: { title: String(m.title).slice(0, 80), steer: m.steer === true, allowed, asked: [], sound: m.sound === true, caught: false } });
     client.shares = { pc: pc.id, screen, whole };
     this.changed();
   }
@@ -408,10 +408,11 @@ export class Rooms implements Desk {
         this.updateStreams(pc, number);
         for (const viewer of this.viewers(pc, number)) this.tell(viewer, { t: "size", width: shown.width, height: shown.height });
       } else {
-        const rest = screen.own!.allowed.filter((id) => id !== m.person);
+        const may = screen.own!.allowed.includes(String(m.person)), rest = screen.own!.allowed.filter((id) => id !== m.person);
         screen.own!.allowed = m.on === true && this.store.state.people[String(m.person)] ? [...rest, String(m.person)] : rest;
+        screen.own!.asked = screen.own!.asked.filter((id) => id !== m.person);
         this.remember(pc, String(m.person), screen.own!.allowed.includes(String(m.person)), client.shares.whole);
-        if (m.on !== true) this.tell(client, { t: "steer", act: { gone: true } });
+        if (may && m.on !== true) this.tell(client, { t: "steer", act: { gone: true } });
       }
       return this.changed();
     }
@@ -430,6 +431,12 @@ export class Rooms implements Desk {
     const { pc, screen: number, part } = client.at;
     const screen = this.screenOf(pc, number), agent = this.pcs.live.get(pc)?.agent;
     if (!screen || !(agent || screen.from)) return;
+    if (m.t === "ask") {
+      const shown = screen.own;
+      if (!shown?.steer || [...shown.allowed, ...shown.asked].includes(client.person.id)) return;
+      shown.asked = [...shown.asked, client.person.id];
+      return this.changed();
+    }
     const own = screen.person === client.person.id;
     if (m.t === "codec" || m.t === "sound") {
       client.needsKey = true;
@@ -482,6 +489,7 @@ export class Rooms implements Desk {
       this.pointers.delete(client.person.id);
       this.movedAt.add(`${at.pc}/${at.screen}`);
       const screen = this.screenOf(at.pc, at.screen);
+      if (screen?.own) screen.own.asked = screen.own.asked.filter((id) => id !== client.person.id);
       if (screen?.from) this.steer(client, screen, { gone: true });
       else this.pcs.live.get(at.pc)?.agent?.send({ op: "leave", screen: at.screen, who: client.person.id });
     }
