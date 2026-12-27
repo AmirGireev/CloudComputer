@@ -1,6 +1,6 @@
 {
   "name": "cloud-pc",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "private": true,
   "type": "module",
   "description": "A real Linux computer that several people use at once through a link, with branches that merge back.",
