@@ -7,21 +7,21 @@ import { live, useLive } from "./live.ts";
 import { Invite } from "./panels.tsx";
 import { Panel, QualityChoice, useTask } from "./parts.tsx";
 import { PcSettings } from "./rules.tsx";
-import { bridge, canShow, share, useQuality, useShare, type Source } from "./share.ts";
+import { bridge, canShow, share, useQuality, useShare, useWaits, type Source } from "./share.ts";
 
 const shownBy = (pc: Pc | undefined, person: string) => pc?.screens.find((screen) => screen.person === `pc-${person}`)?.own;
 
 export function OwnPc({ pc, onClose }: { pc: Pc; onClose: () => void }) {
-  const shown = useShare()?.pc === pc.id;
+  const active = useShare(), shown = active?.pc === pc.id;
   return (
-    <Panel title={shown ? "Your PC is shown" : "Show your own PC"} onClose={onClose} wide={!!bridge && !shown}>
+    <Panel title={shown ? (active.live ? "Your PC is shown" : "Waiting for somebody") : "Show your own PC"} onClose={onClose} wide={!!bridge && !shown}>
       {shown ? <Showing pc={pc} onStop={onClose} /> : <Choose pc={pc} onShown={() => !bridge && onClose()} />}
     </Panel>
   );
 }
 
 export function OwnHome({ pc, go }: { pc: Pc; go: (path: string) => void }) {
-  const shown = useShare()?.pc === pc.id;
+  const active = useShare(), shown = active?.pc === pc.id;
   const [open, setOpen] = useState<"" | "invite" | "rules">("");
   const close = () => setOpen("");
   return (
@@ -36,7 +36,7 @@ export function OwnHome({ pc, go }: { pc: Pc; go: (path: string) => void }) {
         </div>
       </header>
       <section className="own-home">
-        <h2>{shown ? "Your PC is shown" : "What do you want to show?"}</h2>
+        <h2>{shown ? (active.live ? "Your PC is shown" : "Waiting for somebody") : "What do you want to show?"}</h2>
         {shown ? <Showing pc={pc} /> : <Choose pc={pc} />}
       </section>
       {open === "invite" && <Invite pc={pc} onClose={close} />}
@@ -47,6 +47,11 @@ export function OwnHome({ pc, go }: { pc: Pc; go: (path: string) => void }) {
 
 function OwnQuality() {
   return <QualityChoice value={useQuality()} texts={{ low: "Smaller, 30 FPS", normal: "Full HD, 30 FPS", high: "Full HD, 60 FPS" }} onChange={(quality) => void share.setQuality(quality)} />;
+}
+
+function OnlyWhenWatched() {
+  const on = useWaits();
+  return <label className="switch"><input type="checkbox" checked={on} onChange={(e) => share.setWaits(e.target.checked)} /><span>Only while somebody watches<small>Starts by itself when somebody with the link comes in</small></span></label>;
 }
 
 function Choose({ pc, onShown }: { pc: Pc; onShown?: () => void }) {
@@ -78,6 +83,7 @@ function Choose({ pc, onShown }: { pc: Pc; onShown?: () => void }) {
   return (<>
     <p>Others can watch. You decide who may control it.</p>
     <OwnQuality />
+    <OnlyWhenWatched />
     {!sources && <p className="quiet"><span className="working" /> Looking for your windows</p>}
     {sources && list("Whole screen", sources.filter((source) => source.whole))}
     {sources && list("One window", sources.filter((source) => !source.whole))}
@@ -91,7 +97,7 @@ function Showing({ pc, onStop }: { pc: Pc; onStop?: () => void }) {
   const own = shownBy(pc, state!.me);
   const others = state!.people.filter((person) => person.id !== state!.me && !/^(ai|pc)-/.test(person.id) && person.uses.includes(pc.root) && (person.online || own?.allowed.includes(person.id)));
   return (<>
-    <p>Everyone on {pc.name} sees: {active?.title}</p>
+    <p>{active?.live ? `Everyone on ${pc.name} sees: ${active.title}` : `Nothing is recorded until somebody opens it: ${active?.title}`}</p>
     {active?.steer ? (
       <fieldset>
         <legend>Who may control it</legend>
@@ -102,6 +108,7 @@ function Showing({ pc, onStop }: { pc: Pc; onStop?: () => void }) {
       </fieldset>
     ) : <p className="quiet">Others can only watch.</p>}
     <OwnQuality />
+    {bridge && <OnlyWhenWatched />}
     <footer><button type="button" className="danger" data-first onClick={() => (share.stop(), onStop?.())}>Stop showing</button></footer>
   </>);
 }
@@ -115,7 +122,7 @@ export function ShowingBar() {
   return (
     <div className="showing" role="status">
       {active.whole ? <Monitor /> : <AppWindow />}
-      <span>Your PC is shown{names.length > 0 && <small>{names.join(", ")} can control it</small>}</span>
+      <span>{active.live ? "Your PC is shown" : "Your PC waits for somebody"}{names.length > 0 && <small>{names.join(", ")} can control it</small>}</span>
       <button type="button" onClick={() => (share.stop(), live.toast("Your PC is no longer shown."))}>Stop</button>
     </div>
   );

@@ -20,6 +20,7 @@ interface AppBridge {
   choose(id: string): Promise<void>;
   steer(act: Steer): void;
   showing(on: boolean): void;
+  arrived(names: string[]): void;
   pointers(list: Pointer[]): void;
   onMouse(moved: (mouse: { x: number; y: number; down: boolean; caught: boolean }) => void): void;
   news(): Promise<News | null>;
@@ -38,7 +39,7 @@ const LEVELS = {
   normal: { width: 1920, height: 1200, fps: 30, bitrate: 6_000_000, codec: "avc1.42E02A" },
   high: { width: 1920, height: 1200, fps: 60, bitrate: 12_000_000, codec: "avc1.42E033" },
 };
-const CROWDED = 700_000;
+const CROWDED = 700_000, REST = 10_000;
 const wishes = ({ width, height, fps }: (typeof LEVELS)[Quality]) => ({ width: { max: width }, height: { max: height }, frameRate: { max: fps } });
 const even = (value: number) => Math.max(2, Math.round(value / 2) * 2);
 
@@ -59,8 +60,12 @@ function framesOf(track: MediaStreamTrack): FrameReader {
 }
 
 class Share extends Watched {
-  active: { pc: string; title: string; whole: boolean; steer: boolean } | null = null;
+  active: { pc: string; title: string; whole: boolean; steer: boolean; live: boolean } | null = null;
   quality: Quality = (["low", "high"] as const).find((name) => name === localStorage.getItem("quality")) ?? "normal";
+  waits = !!bridge && localStorage.getItem("waits") === "yes";
+  private source: Source | undefined;
+  private waking = false;
+  private rest = 0;
   private line: Line | null = null;
   private track: MediaStreamTrack | null = null;
   private encoder: VideoEncoder | null = null;
@@ -72,27 +77,95 @@ class Share extends Watched {
   private timers: number[] = [];
 
   async start(pc: string, source?: Source) {
-    if (source) await bridge!.choose(source.id);
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: { ...wishes(LEVELS[this.quality]), ...(source && { cursor: "never" }) }, audio: false });
-    this.stop();
-    const track = stream.getVideoTracks()[0]!, frames = framesOf(track);
-    const first = await frames.read();
-    if (!first.value) return track.stop();
-    this.track = track;
+    const { track, frames, first } = await this.capture(source, () => this.stop());
+    if (!first) return track.stop();
+    this.source = source;
     const whole = source ? source.whole : track.getSettings().displaySurface === "monitor";
-    this.active = { pc, title: source?.name ?? (whole ? "Whole screen" : "One window"), whole, steer: !!source };
-    track.addEventListener("ended", () => this.track === track && this.stop());
+    this.active = { pc, title: source?.name ?? (whole ? "Whole screen" : "One window"), whole, steer: !!source, live: true };
     const line = new Line();
     this.line = line;
     line.listen((message) => this.hear(line, message));
     line.onOpen = () => this.active && line.send({ t: "share", pc, title: this.active.title, ...this.size, steer: this.active.steer, whole });
     line.start();
-    this.take(first.value);
+    this.film(track, frames, first);
     this.timers = [window.setInterval(() => void this.still(), 125), window.setInterval(() => void this.thumb(), 4000)];
     setTimeout(() => void this.thumb(), 600);
     bridge?.showing(true);
     this.notify();
+    this.settle();
+  }
+
+  private async capture(source?: Source, chosen = () => {}) {
+    if (source) await bridge!.choose(source.id);
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: { ...wishes(LEVELS[this.quality]), ...(source && { cursor: "never" }) }, audio: false });
+    chosen();
+    const track = stream.getVideoTracks()[0]!, frames = framesOf(track);
+    return { track, frames, first: (await frames.read()).value };
+  }
+
+  private film(track: MediaStreamTrack, frames: FrameReader, first: VideoFrame) {
+    this.track = track;
+    track.addEventListener("ended", () => this.track === track && this.stop());
+    this.take(first);
     void this.run(track, frames);
+  }
+
+  setWaits(on: boolean) {
+    this.waits = on;
+    localStorage.setItem("waits", on ? "yes" : "no");
+    this.notify();
+    this.settle();
+  }
+
+  private settle() {
+    clearTimeout(this.rest);
+    if (!this.active || !this.source) return;
+    if (this.codecs.length || !this.waits) {
+      if (!this.track) void this.wake();
+    } else if (this.track) this.rest = window.setTimeout(() => this.pause(), REST);
+  }
+
+  private pause() {
+    this.track?.stop();
+    if (this.encoder && this.encoder.state !== "closed") this.encoder.close();
+    this.last?.close();
+    this.track = this.encoder = this.last = null;
+    this.active = { ...this.active!, live: false };
+    this.notify();
+  }
+
+  // The list of people arrives a moment after the first of them wants the picture.
+  private tell() {
+    const { state } = live;
+    bridge?.arrived(state?.people.filter((person) => person.id !== state.me && person.at?.pc === this.active!.pc).map((person) => person.name) ?? []);
+  }
+
+  private async wake() {
+    const { line, source } = this;
+    if (this.waking) return;
+    this.waking = true;
+    try {
+      const { track, frames, first } = await this.capture(source);
+      if (this.line !== line || !first) {
+        first?.close();
+        track.stop();
+        if (this.line === line) throw new Error("no picture");
+        return;
+      }
+      this.needsKey = true;
+      this.film(track, frames, first);
+      this.active = { ...this.active!, live: true };
+      this.notify();
+      void this.thumb();
+      if (this.codecs.length) setTimeout(() => this.track === track && this.tell(), 1000);
+    } catch {
+      if (this.line !== line) return;
+      live.toast("Your PC is no longer shown, because the window is closed.", "problem");
+      this.stop();
+    } finally {
+      this.waking = false;
+      this.settle();
+    }
   }
 
   async setQuality(quality: Quality) {
@@ -112,6 +185,7 @@ class Share extends Watched {
       this.needsKey ||= message.key;
       if (this.last && message.key) this.encode(this.last);
       this.changed = true;
+      this.settle();
     } else if (message.t === "steer") bridge?.steer(message.act);
     else if (message.t === "cursors") {
       bridge?.pointers(message.list.flatMap(({ person, x, y }) => {
@@ -197,7 +271,7 @@ class Share extends Watched {
   }
 
   mouse(at: { x: number; y: number; down: boolean; caught: boolean }) {
-    this.line?.send({ t: "mouse", ...at });
+    if (this.track) this.line?.send({ t: "mouse", ...at });
   }
 
   allow(person: string, on: boolean) {
@@ -207,6 +281,8 @@ class Share extends Watched {
   stop() {
     if (!this.active) return;
     this.active = null;
+    this.source = undefined;
+    clearTimeout(this.rest);
     this.timers.forEach(clearInterval);
     this.track?.stop();
     this.line?.stop();
@@ -227,4 +303,5 @@ export const share = new Share();
 bridge?.onStop(() => share.stop());
 bridge?.onMouse((at) => share.mouse(at));
 export const useQuality = () => useSyncExternalStore(share.subscribe, () => share.quality);
+export const useWaits = () => useSyncExternalStore(share.subscribe, () => share.waits);
 export const useShare = () => useSyncExternalStore(share.subscribe, share.snapshot);

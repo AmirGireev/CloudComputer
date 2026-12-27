@@ -107,6 +107,12 @@ function answerPage() {
   });
   ipcMain.on("steer", (event, act) => trusted(event) && showing && steer(act));
   ipcMain.on("pointers", (event, list) => trusted(event) && showing && drawPointers(list));
+  ipcMain.on("arrived", (event, names: string[]) => {
+    if (!trusted(event) || !showing) return;
+    const note = new Notification({ title: `${names.map(String).join(", ") || "Somebody"} can see your PC now`, body: "Click to open Cloud-PC.", icon: picture("icon.png") });
+    note.on("click", openWindow);
+    note.show();
+  });
   let watching: NodeJS.Timeout | undefined;
   ipcMain.on("showing", (event, on: boolean) => {
     if (!trusted(event)) return;
